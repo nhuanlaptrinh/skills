@@ -1,6 +1,6 @@
 ---
 name: anh-lap-trinh-logo-chuan
-description: Dùng khi tạo mới hoặc cập nhật bất kỳ website/domain nào trên VPS1 (course_websites, *.anhlaptrinh.vn, ví dụ 38_domain_emtl) cần logo Anh Lập Trình ở header. Logo chuẩn là "ANH LẬP TRÌNH Minimalist Badge.png".
+description: Dùng khi tạo mới hoặc cập nhật bất kỳ website/domain nào trên VPS1 (course_websites, *.anhlaptrinh.vn, ví dụ 38_domain_emtroly) cần logo Anh Lập Trình ở header. Logo chuẩn là "ANH LẬP TRÌNH Minimalist Badge.png".
 ---
 # Logo chuẩn Anh Lập Trình (từ 19/11/2026)
 
@@ -20,4 +20,4 @@ description: Dùng khi tạo mới hoặc cập nhật bất kỳ website/domain
 6. Kiểm tra: trang trả 200, URL ảnh logo trả 200 image/png, logo không méo trên máy tính và điện thoại.
 
 ## Tham chiếu
-- Site đang dùng đúng chuẩn: emtl.anhlaptrinh.vn (`/root/Apps/course_websites/10Web_BH/38_domain_emtl`).
+- Site đang dùng đúng chuẩn: emtroly.anhlaptrinh.vn / emtl.anhlaptrinh.vn (`/root/Apps/course_websites/10Web_BH/38_domain_emtroly`).

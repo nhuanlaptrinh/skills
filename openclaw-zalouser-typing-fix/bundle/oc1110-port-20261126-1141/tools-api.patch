@@ -1,0 +1,453 @@
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -6,6 +6,18 @@
+ 		exportName: "createZalouserTool"
+ 	})(context);
+ }
++function createZalouserFindUserByPhoneTool(context) {
++	return loadBundledEntryExportSync(import.meta.url, {
++		specifier: "./api.js",
++		exportName: "createZalouserFindUserByPhoneTool"
++	})(context);
++}
++function createZalouserGetGroupMembersTool(context) {
++	return loadBundledEntryExportSync(import.meta.url, {
++		specifier: "./api.js",
++		exportName: "createZalouserGetGroupMembersTool"
++	})(context);
++}
+ var zalouser_default = defineBundledChannelEntry({
+ 	id: "zalouser",
+ 	name: "Zalo Personal",
+@@ -21,6 +33,14 @@
+ 	},
+ 	registerFull(api) {
+ 		api.registerTool((ctx) => createZalouserTool(ctx), { name: "zalouser" });
++		api.registerTool({
++			contextVersion: 2,
++			create: (ctx) => createZalouserFindUserByPhoneTool(ctx)
++		}, { name: "zalouser_find_user_by_phone" });
++		api.registerTool({
++			contextVersion: 2,
++			create: (ctx) => createZalouserGetGroupMembersTool(ctx)
++		}, { name: "zalouser_get_group_members" });
+ 	}
+ });
+ //#endregion
+--- a/dist/api.js
++++ b/dist/api.js
+@@ -2,7 +2,7 @@
+ import { n as parseZalouserOutboundTarget, t as zalouserPlugin } from "./.setup/channel-D90hoq2j.mjs";
+ import { n as isZalouserMutableGroupEntry, t as collectZalouserSecurityAuditFindings } from "./.setup/security-audit-DrvGAayb.mjs";
+ import { s as normalizeZalouserCredentialProfile } from "./.setup/session-state-fejZKa1r.mjs";
+-import { h as sendZaloLink, i as listZaloFriendsMatching, n as getZaloUserInfo, s as listZaloGroupsMatching, t as checkZaloAuthenticated } from "./.setup/zalo-js-CarmVXWA.mjs";
++import { getConnectedZalouserApi, h as sendZaloLink, i as listZaloFriendsMatching, n as getZaloUserInfo, s as listZaloGroupsMatching, t as checkZaloAuthenticated } from "./.setup/zalo-js-CarmVXWA.mjs";
+ import { n as zalouserSetupWizard } from "./.setup/setup-surface-e3KfVOUQ.mjs";
+ import { t as zalouserSetupPlugin } from "./.setup/channel.setup-BN3xjhBW.mjs";
+ import { n as sendMessageZalouser, t as sendImageZalouser } from "./.setup/send-B24acSlE.mjs";
+@@ -129,6 +129,342 @@
+ 		});
+ 	}
+ }
++const ZALOUSER_PHONE_LOOKUP_MIN_INTERVAL_MS = 3e4;
++const ZALOUSER_PHONE_LOOKUP_WINDOW_MS = 36e5;
++const ZALOUSER_PHONE_LOOKUP_WINDOW_LIMIT = 10;
++let zalouserPhoneLookupTimes = [];
++let zalouserPhoneLookupInProgress = false;
++
++function sleepZalouserPhoneLookup(ms, signal) {
++	return new Promise((resolve, reject) => {
++		if (signal?.aborted) {
++			const err = new Error("aborted");
++			err.code = "aborted";
++			reject(err);
++			return;
++		}
++		let settled = false;
++		const timer = setTimeout(() => {
++			if (settled) return;
++			settled = true;
++			cleanup();
++			resolve();
++		}, Math.max(0, ms));
++		const onAbort = () => {
++			if (settled) return;
++			settled = true;
++			cleanup();
++			const err = new Error("aborted");
++			err.code = "aborted";
++			reject(err);
++		};
++		function cleanup() {
++			clearTimeout(timer);
++			if (signal && typeof signal.removeEventListener === "function") signal.removeEventListener("abort", onAbort);
++		}
++		if (signal && typeof signal.addEventListener === "function") signal.addEventListener("abort", onAbort, { once: true });
++	});
++}
++async function acquireZalouserPhoneLookupSlot(signal) {
++	while (true) {
++		if (signal?.aborted) return {
++			ok: false,
++			code: "cancelled",
++			error: "Yêu cầu đã bị hủy."
++		};
++		const now = Date.now();
++		zalouserPhoneLookupTimes = zalouserPhoneLookupTimes.filter((time) => time > now - ZALOUSER_PHONE_LOOKUP_WINDOW_MS);
++		if (zalouserPhoneLookupTimes.length >= ZALOUSER_PHONE_LOOKUP_WINDOW_LIMIT) return {
++			ok: false,
++			code: "rate_limited",
++			error: "Đã đạt tối đa 10 lần tra số mỗi giờ; chờ cửa sổ 1 giờ rồi tra các số còn lại, không gửi lại người đã nhận."
++		};
++		if (zalouserPhoneLookupInProgress) {
++			try {
++				await sleepZalouserPhoneLookup(200, signal);
++			} catch {
++				return {
++					ok: false,
++					code: "cancelled",
++					error: "Yêu cầu đã bị hủy."
++				};
++			}
++			continue;
++		}
++		const lastLookup = zalouserPhoneLookupTimes.at(-1);
++		if (lastLookup !== void 0 && now - lastLookup < ZALOUSER_PHONE_LOOKUP_MIN_INTERVAL_MS) {
++			const waitMs = ZALOUSER_PHONE_LOOKUP_MIN_INTERVAL_MS - (now - lastLookup);
++			try {
++				await sleepZalouserPhoneLookup(waitMs, signal);
++			} catch {
++				return {
++					ok: false,
++					code: "cancelled",
++					error: "Yêu cầu đã bị hủy."
++				};
++			}
++			continue;
++		}
++		zalouserPhoneLookupTimes.push(Date.now());
++		zalouserPhoneLookupInProgress = true;
++		return null;
++	}
++}
++
++const ZalouserFindUserByPhoneSchema = Type.Object({
++	phoneNumber: Type.String({
++		description: "Một số điện thoại Việt Nam, dạng 0xxx hoặc +84; mỗi lần một số, không phải danh sách.",
++		minLength: 9,
++		maxLength: 24
++	})
++}, { additionalProperties: false });
++function normalizeZalouserPhoneNumber(value) {
++	if (typeof value !== "string" || !/^[+0-9().\s-]+$/.test(value)) return null;
++	const compact = value.replace(/[().\s-]/g, "");
++	if (/^0[1-9]\d{8,9}$/.test(compact)) return `84${compact.slice(1)}`;
++	if (/^\+?84[1-9]\d{8,9}$/.test(compact)) return compact.replace(/^\+/, "");
++	return null;
++}
++function normalizeZalouserPhoneLookupIdentity(value) {
++	if (typeof value !== "string" && typeof value !== "number") return "";
++	return String(value).trim().replace(/^(?:(?:telegram|zalouser|user):)+/i, "");
++}
++function isAuthorizedZalouserPhoneLookup(context) {
++	if (!context || context.agentId !== "main" || context.senderIsOwner !== true || typeof context.assertInvocationCurrent !== "function") return false;
++	const route = context.deliveryContext ?? {};
++	const channel = route.channel ?? context.messageChannel;
++	if (channel !== "telegram" && channel !== "zalouser") return false;
++	if (context.messageChannel && context.messageChannel !== channel) return false;
++	if (typeof route.accountId !== "string" || !route.accountId.trim()) return false;
++	if (channel === "zalouser" && route.accountId !== "default") return false;
++	const sender = normalizeZalouserPhoneLookupIdentity(context.requesterSenderId);
++	const target = normalizeZalouserPhoneLookupIdentity(route.to);
++	if (!/^\d+$/.test(sender) || sender !== target) return false;
++	const config = context.getRuntimeConfig?.() ?? context.runtimeConfig ?? context.config ?? {};
++	const owners = config.commands?.ownerAllowFrom;
++	if (!Array.isArray(owners)) return false;
++	return owners.some((entry) => typeof entry === "string" && entry.trim() === `${channel}:${sender}`);
++}
++function createZalouserFindUserByPhoneTool(context) {
++	return {
++		name: "zalouser_find_user_by_phone",
++		label: "Tìm tài khoản Zalo theo số điện thoại",
++		description: "Chỉ dành cho owner đã cấu hình trong hội thoại riêng. Tìm một tài khoản Zalo theo số điện thoại Việt Nam bằng phiên Zalo default đang kết nối. Mỗi lần một số. Khi gửi nhiều số (ví dụ file Excel), gọi lần lượt từng số còn lại; công cụ tự chờ ít nhất 30 giây giữa các lần. Không dừng cả danh sách chỉ vì phải chờ. Vẫn tối đa 10 lần mỗi giờ. Tìm thấy không đảm bảo nhắn được vì quyền riêng tư hoặc chặn người lạ.",
++		parameters: ZalouserFindUserByPhoneSchema,
++		execute: async (_toolCallId, params, signal) => {
++			if (!isAuthorizedZalouserPhoneLookup(context)) return jsonResult({ ok: false, code: "not_authorized", error: "Chỉ owner đã cấu hình trong hội thoại riêng mới được tra cứu." });
++			context.assertInvocationCurrent();
++			if (signal?.aborted) return jsonResult({ ok: false, code: "cancelled", error: "Yêu cầu đã bị hủy." });
++			const phoneNumber = normalizeZalouserPhoneNumber(params?.phoneNumber);
++			if (!phoneNumber) return jsonResult({ ok: false, code: "invalid_phone", error: "Cần một số điện thoại Việt Nam hợp lệ dạng 0xxx hoặc +84." });
++			const config = context.getRuntimeConfig?.() ?? context.runtimeConfig ?? context.config ?? {};
++			const account = resolveZalouserAccountSync({ cfg: config, accountId: "default" });
++			const api = account.enabled ? getConnectedZalouserApi(account.profile) : null;
++			if (!api || typeof api.findUser !== "function") return jsonResult({ ok: false, code: "zalo_not_connected", error: "Zalo default chưa đăng nhập hoặc đã mất kết nối; không tự tạo phiên mới." });
++const slotFailure = await acquireZalouserPhoneLookupSlot(signal);
++			if (slotFailure) return jsonResult(slotFailure);
++			let result;
++			try {
++				result = await api.findUser(phoneNumber);
++			} catch {
++				if (getConnectedZalouserApi(account.profile) !== api) return jsonResult({ ok: false, code: "zalo_not_connected", error: "Phiên Zalo đã mất kết nối; không tự tạo phiên mới." });
++				return jsonResult({ ok: false, code: "zalo_request_failed", error: "Zalo từ chối hoặc không thể tra cứu; kiểm tra quyền riêng tư, giới hạn và trạng thái phiên." });
++			} finally {
++				zalouserPhoneLookupInProgress = false;
++			}
++			context.assertInvocationCurrent();
++			if (!isAuthorizedZalouserPhoneLookup(context)) return jsonResult({ ok: false, code: "not_authorized", error: "Quyền owner không còn hợp lệ." });
++			if (signal?.aborted) return jsonResult({ ok: false, code: "cancelled", error: "Yêu cầu đã bị hủy." });
++			if (getConnectedZalouserApi(account.profile) !== api) return jsonResult({ ok: false, code: "zalo_not_connected", error: "Phiên Zalo đã mất kết nối; không tự tạo phiên mới." });
++			const userId = typeof result?.uid === "string" || typeof result?.uid === "number" ? String(result.uid).trim() : "";
++			if (!userId) return jsonResult({ ok: true, found: false, message: "Không tìm thấy hoặc Zalo không cung cấp kết quả cho số này." });
++			const displayName = typeof result.display_name === "string" && result.display_name.trim() || typeof result.zalo_name === "string" && result.zalo_name.trim() || null;
++			return jsonResult({ ok: true, found: true, userId, displayName, message: "Tìm thấy không đảm bảo nhắn được: tài khoản có thể hạn chế quyền riêng tư hoặc chặn người lạ." });
++		}
++	};
++}
++const ZALOUSER_GROUP_MEMBERS_MIN_INTERVAL_MS = 3e4;
++const ZALOUSER_GROUP_MEMBERS_WINDOW_MS = 36e5;
++const ZALOUSER_GROUP_MEMBERS_WINDOW_LIMIT = 10;
++let zalouserGroupMembersTimes = [];
++let zalouserGroupMembersInProgress = false;
++const ZalouserGetGroupMembersSchema = Type.Object({
++	groupId: Type.Optional(Type.String({
++		description: "ID một nhóm Zalo dạng chữ số; bỏ trống để dùng nhóm hiện tại, bắt buộc trong chat riêng.",
++		maxLength: 32,
++		pattern: "^(?:[0-9]+|\\s*)$"
++	}))
++}, { additionalProperties: false });
++function isAuthorizedZalouserGroupMembersOwner(context) {
++	if (!context || context.agentId !== "main" || context.senderIsOwner !== true || typeof context.assertInvocationCurrent !== "function") return false;
++	const route = context.deliveryContext ?? {};
++	const channel = route.channel ?? context.messageChannel;
++	if (channel !== "zalouser" || context.messageChannel && context.messageChannel !== channel || route.accountId !== "default") return false;
++	const rawSender = context.requesterSenderId;
++	if (typeof rawSender !== "string" && !(typeof rawSender === "number" && Number.isSafeInteger(rawSender))) return false;
++	const sender = String(rawSender).trim().replace(/^(?:(?:zalouser|user):)+/i, "");
++	if (!/^\d+$/.test(sender)) return false;
++	const config = context.getRuntimeConfig?.() ?? context.runtimeConfig ?? context.config ?? {};
++	const owners = config.commands?.ownerAllowFrom;
++	return Array.isArray(owners) && owners.some((entry) => typeof entry === "string" && entry.trim() === `zalouser:${sender}`);
++}
++function resolveZalouserCurrentGroupId(context) {
++	const sessionKey = context.sessionKey;
++	if (/:(?:direct|dm)(?::|$)/i.test(sessionKey)) return "";
++	const sessionGroup = /:(?:group|channel|room):(\d{1,32})(?::|$)/i.exec(sessionKey);
++	if (sessionGroup) return sessionGroup[1];
++	const target = resolveAmbientZalouserTarget(context);
++	if ((/:(?:group|channel|room)(?::|$)/i.test(sessionKey) || target.isGroup === true) && /^\d{1,32}$/.test(target.threadId ?? "")) return target.threadId;
++	return "";
++}
++function normalizeZalouserGroupMemberId(value) {
++	let id = "";
++	if (typeof value === "string") id = value.trim().replace(/_\d+$/, "");
++	else if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) id = String(value);
++	return /^\d{1,32}$/.test(id) ? id : "";
++}
++function getZalouserGroupMemberName(value) {
++	if (!value || typeof value !== "object") return null;
++	for (const key of ["displayName", "dName", "zaloName"]) if (typeof value[key] === "string" && value[key].trim()) return value[key].trim();
++	return null;
++}
++function checkZalouserGroupMembersInvocation(context, signal, account, api) {
++	if (!isAuthorizedZalouserGroupMembersOwner(context) || typeof context.sessionKey !== "string" || !context.sessionKey.trim()) return { ok: false, code: "not_authorized", error: "Chỉ owner Zalo đã cấu hình mới được xem thành viên nhóm trong chat riêng hoặc nhóm; thành viên thường không được phép." };
++	try {
++		context.assertInvocationCurrent();
++	} catch {
++		return { ok: false, code: "invocation_expired", error: "Quyền thực hiện yêu cầu đã hết hiệu lực." };
++	}
++	if (signal?.aborted) return { ok: false, code: "cancelled", error: "Yêu cầu đã bị hủy." };
++	if (api && getConnectedZalouserApi(account.profile) !== api) return { ok: false, code: "zalo_not_connected", error: "Phiên Zalo đã mất kết nối; không tự tạo phiên mới." };
++	return null;
++}
++async function acquireZalouserGroupMembersSlot(signal) {
++	while (true) {
++		if (signal?.aborted) return {
++			ok: false,
++			code: "cancelled",
++			error: "Yêu cầu đã bị hủy."
++		};
++		const now = Date.now();
++		zalouserGroupMembersTimes = zalouserGroupMembersTimes.filter((time) => time > now - ZALOUSER_GROUP_MEMBERS_WINDOW_MS);
++		if (zalouserGroupMembersTimes.length >= ZALOUSER_GROUP_MEMBERS_WINDOW_LIMIT) return {
++			ok: false,
++			code: "rate_limited",
++			error: "Đã đạt tối đa 10 lần đọc thành viên nhóm mỗi giờ; chờ cửa sổ 1 giờ rồi đọc các nhóm còn lại, không gửi lại người đã nhận."
++		};
++		if (zalouserGroupMembersInProgress) {
++			try {
++				await sleepZalouserPhoneLookup(200, signal);
++			} catch {
++				return {
++					ok: false,
++					code: "cancelled",
++					error: "Yêu cầu đã bị hủy."
++				};
++			}
++			continue;
++		}
++		const lastLookup = zalouserGroupMembersTimes.at(-1);
++		if (lastLookup !== void 0 && now - lastLookup < ZALOUSER_GROUP_MEMBERS_MIN_INTERVAL_MS) {
++			const waitMs = ZALOUSER_GROUP_MEMBERS_MIN_INTERVAL_MS - (now - lastLookup);
++			try {
++				await sleepZalouserPhoneLookup(waitMs, signal);
++			} catch {
++				return {
++					ok: false,
++					code: "cancelled",
++					error: "Yêu cầu đã bị hủy."
++				};
++			}
++			continue;
++		}
++		zalouserGroupMembersTimes.push(Date.now());
++		zalouserGroupMembersInProgress = true;
++		return null;
++	}
++}
++function createZalouserGetGroupMembersTool(context) {
++	return {
++		name: "zalouser_get_group_members",
++		label: "Owner xem thành viên nhóm Zalo",
++		description: "Chỉ owner Zalo đã cấu hình được đọc thành viên một nhóm trong chat riêng hoặc nhóm; thành viên thường không được phép. Bỏ trống groupId để dùng nhóm hiện tại; trong chat riêng phải cung cấp groupId. Dùng phiên Zalo default đang kết nối. Mỗi lần một nhóm. Khi cần đọc nhiều nhóm, gọi lần lượt từng nhóm; công cụ tự chờ ít nhất 30 giây giữa các lần. Không dừng cả danh sách nhóm chỉ vì phải chờ. Vẫn tối đa 10 lần mỗi giờ. Công cụ chỉ đọc, không gửi tin. Cùng nhóm không đảm bảo nhắn riêng được vì người nhận có thể chặn tin người lạ.",
++		parameters: ZalouserGetGroupMembersSchema,
++		execute: async (_toolCallId, params, signal) => {
++			let failure = checkZalouserGroupMembersInvocation(context, signal);
++			if (failure) return jsonResult(failure);
++			if (!params || typeof params !== "object" || Array.isArray(params) || Object.keys(params).some((key) => key !== "groupId") || params.groupId !== void 0 && typeof params.groupId !== "string") return jsonResult({ ok: false, code: "invalid_group_id", error: "Cần một groupId dạng chuỗi chữ số; chỉ được bỏ trống khi đang trong nhóm. Không hỗ trợ danh sách." });
++			const suppliedGroupId = params.groupId ?? "";
++			const groupId = suppliedGroupId.trim() ? suppliedGroupId : resolveZalouserCurrentGroupId(context);
++			if (!/^\d{1,32}$/.test(groupId)) return jsonResult({ ok: false, code: "invalid_group_id", error: "Cần một groupId dạng chuỗi chữ số; chỉ được bỏ trống khi đang trong nhóm. Không hỗ trợ danh sách." });
++			const config = context.getRuntimeConfig?.() ?? context.runtimeConfig ?? context.config ?? {};
++			const account = resolveZalouserAccountSync({ cfg: config, accountId: "default" });
++			const api = account.enabled ? getConnectedZalouserApi(account.profile) : null;
++			if (!api || typeof api.getGroupInfo !== "function") return jsonResult({ ok: false, code: "zalo_not_connected", error: "Zalo default chưa đăng nhập hoặc đã mất kết nối; không tự tạo phiên mới." });
++			let ownId = "";
++			try {
++				ownId = normalizeZalouserGroupMemberId(api.getOwnId?.());
++			} catch {}
++			if (!ownId) return jsonResult({ ok: false, code: "own_id_unavailable", error: "Không xác định được ID Zalo của bot để loại khỏi danh sách." });
++			const slotFailure = await acquireZalouserGroupMembersSlot(signal);
++			if (slotFailure) return jsonResult(slotFailure);
++			try {
++				let response;
++				try {
++					response = await api.getGroupInfo(groupId);
++				} catch {
++					failure = checkZalouserGroupMembersInvocation(context, signal, account, api);
++					if (failure) return jsonResult(failure);
++					return jsonResult({ ok: false, code: "zalo_request_failed", error: "Zalo từ chối hoặc không thể đọc nhóm; kiểm tra quyền truy cập và trạng thái phiên." });
++				}
++				failure = checkZalouserGroupMembersInvocation(context, signal, account, api);
++				if (failure) return jsonResult(failure);
++				const group = response?.gridInfoMap?.[groupId];
++				if (!group || typeof group !== "object") return jsonResult({ ok: false, code: "group_not_found_or_no_access", error: "Không tìm thấy nhóm hoặc tài khoản Zalo không có quyền truy cập." });
++				if (![group.memberIds, group.memVerList, group.currentMems].some(Array.isArray)) return jsonResult({ ok: false, code: "members_unavailable", error: "Zalo không cung cấp danh sách thành viên; có thể tài khoản không có quyền xem." });
++				const members = new Map();
++				for (const list of [group.memberIds, group.memVerList]) if (Array.isArray(list)) for (const value of list) {
++					const id = normalizeZalouserGroupMemberId(value);
++					if (id && !members.has(id)) members.set(id, null);
++				}
++				if (Array.isArray(group.currentMems)) for (const member of group.currentMems) {
++					const id = normalizeZalouserGroupMemberId(member?.id);
++					if (id) members.set(id, getZalouserGroupMemberName(member) ?? members.get(id) ?? null);
++				}
++				const knownMemberCount = members.size;
++				members.delete(ownId);
++				const missingNames = Array.from(members, ([id, name]) => name ? null : id).filter(Boolean);
++				if (missingNames.length && typeof api.getGroupMembersInfo === "function") {
++					let profiles;
++					try {
++						profiles = (await api.getGroupMembersInfo(missingNames))?.profiles;
++					} catch {}
++					failure = checkZalouserGroupMembersInvocation(context, signal, account, api);
++					if (failure) return jsonResult(failure);
++					if (profiles && typeof profiles === "object" && !Array.isArray(profiles)) for (const [rawId, profile] of Object.entries(profiles)) {
++						const id = normalizeZalouserGroupMemberId(rawId) || normalizeZalouserGroupMemberId(profile?.id);
++						const name = getZalouserGroupMemberName(profile);
++						if (id && members.has(id) && name) members.set(id, name);
++					}
++				}
++				const totalMember = Number.isSafeInteger(group.totalMember) && group.totalMember >= 0 ? group.totalMember : null;
++				const result = Array.from(members, ([userId, displayName]) => ({ userId, displayName }));
++				return jsonResult({
++					ok: true,
++					groupId,
++					groupName: typeof group.name === "string" && group.name.trim() || null,
++					memberCount: result.length,
++					totalMember,
++					membersMayBeIncomplete: group.hasMoreMember === 1 || group.hasMoreMember === true || totalMember === null || totalMember !== knownMemberCount,
++					namesMayBeIncomplete: result.some((member) => !member.displayName),
++					members: result
++				});
++			} finally {
++				zalouserGroupMembersInProgress = false;
++			}
++		}
++	};
++}
+ function createZalouserTool(context) {
+ 	return {
+ 		name: "zalouser",
+@@ -139,4 +475,4 @@
+ 	};
+ }
+ //#endregion
+-export { collectZalouserSecurityAuditFindings, createZalouserSetupWizardProxy, createZalouserTool, isZalouserMutableGroupEntry, zalouserPlugin, zalouserSetupAdapter, zalouserSetupPlugin, zalouserSetupWizard };
++export { collectZalouserSecurityAuditFindings, createZalouserSetupWizardProxy, createZalouserFindUserByPhoneTool, createZalouserGetGroupMembersTool, createZalouserTool, isZalouserMutableGroupEntry, zalouserPlugin, zalouserSetupAdapter, zalouserSetupPlugin, zalouserSetupWizard };
+--- a/openclaw.plugin.json
++++ b/openclaw.plugin.json
+@@ -24,7 +24,9 @@
+   ],
+   "contracts": {
+     "tools": [
+-      "zalouser"
++      "zalouser",
++      "zalouser_find_user_by_phone",
++      "zalouser_get_group_members"
+     ]
+   },
+   "configSchema": {
+--- a/dist/.setup/zalo-js-CarmVXWA.mjs
++++ b/dist/.setup/zalo-js-CarmVXWA.mjs
+@@ -732,6 +732,11 @@
+ const activeQrLogins = /* @__PURE__ */ new Map();
+ const activeListeners = /* @__PURE__ */ new Map();
+ const groupContextCache = /* @__PURE__ */ new Map();
++function getConnectedZalouserApi(profileInput) {
++	const profile = normalizeZalouserCredentialProfile(profileInput);
++	if (!activeListeners.get(profile)?.connected) return null;
++	return apiByProfile.get(profile) ?? null;
++}
+ function toNumberId(value) {
+ 	if (typeof value === "number" && Number.isFinite(value)) return String(Math.trunc(value));
+ 	if (typeof value === "string") {
+@@ -1504,8 +1509,12 @@
+ 	if (existing) throw new Error(`Zalo listener already running for profile "${profile}" (account "${existing.accountId}")`);
+ 	if (params.abortSignal.aborted) return { stop: () => {} };
+ 	let stopped = false;
++	let connected = false;
+ 	let lastWatchdogTickAt = Date.now();
+-	const onConnected = () => clearTimeout(connectTimer);
++	const onConnected = () => {
++		connected = true;
++		clearTimeout(connectTimer);
++	};
+ 	const detachTerminalHandlers = () => {
+ 		api.listener.off("error", onError);
+ 		api.listener.off("closed", onClosed);
+@@ -1556,6 +1565,9 @@
+ 	params.abortSignal.addEventListener("abort", cleanup, { once: true });
+ 	activeListeners.set(profile, {
+ 		accountId: params.accountId,
++		get connected() {
++			return connected;
++		},
+ 		stop: cleanup
+ 	});
+ 	try {
+@@ -1603,4 +1615,4 @@
+ 	}));
+ }
+ //#endregion
+-export { UNICODE_SEPARATOR_PATTERN as A, zalo_js_exports as C, sliceTextStyles as D, restoreTrailingNewlines as E, TextStyle as F, ThreadType as I, buildZaloNameIndex as L, normalizeCodeBlockLeadingWhitespace as M, projectOffset as N, LOCAL_TAG_PATTERN as O, createZalouserSendReceipt as P, waitForZaloQrLogin as S, collectStructuralStyles as T, sendZaloSeenEvent as _, listZaloGroupMembers as a, startZaloListener as b, logoutZaloProfile as c, resolveZaloGroupContext as d, resolveZaloGroupsByEntries as f, sendZaloReaction as g, sendZaloLink as h, listZaloFriendsMatching as i, ZALOUSER_STYLE_MAP as j, TAG_STYLE_MAP as k, normalizeZaloInboundMessage as l, sendZaloDeliveredEvent as m, getZaloUserInfo as n, listZaloGroups as o, resolveZaloOwnUserId as p, listZaloFriends as r, listZaloGroupsMatching as s, checkZaloAuthenticated as t, resolveZaloAllowFromEntries as u, sendZaloTextMessage as v, applyTextEdits as w, startZaloQrLogin as x, sendZaloTypingEvent as y };
++export { UNICODE_SEPARATOR_PATTERN as A, zalo_js_exports as C, sliceTextStyles as D, restoreTrailingNewlines as E, TextStyle as F, ThreadType as I, buildZaloNameIndex as L, normalizeCodeBlockLeadingWhitespace as M, projectOffset as N, LOCAL_TAG_PATTERN as O, createZalouserSendReceipt as P, waitForZaloQrLogin as S, collectStructuralStyles as T, sendZaloSeenEvent as _, listZaloGroupMembers as a, startZaloListener as b, logoutZaloProfile as c, resolveZaloGroupContext as d, resolveZaloGroupsByEntries as f, sendZaloReaction as g, sendZaloLink as h, listZaloFriendsMatching as i, ZALOUSER_STYLE_MAP as j, TAG_STYLE_MAP as k, normalizeZaloInboundMessage as l, sendZaloDeliveredEvent as m, getZaloUserInfo as n, listZaloGroups as o, resolveZaloOwnUserId as p, listZaloFriends as r, listZaloGroupsMatching as s, checkZaloAuthenticated as t, resolveZaloAllowFromEntries as u, sendZaloTextMessage as v, applyTextEdits as w, startZaloQrLogin as x, sendZaloTypingEvent as y, getConnectedZalouserApi };
