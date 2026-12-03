@@ -51,3 +51,9 @@ reviewed recovery procedure.
   with `# PAUSED <date>: <reason> | ` and read the crontab back. `--resume-paused` reverses it.
 - A reset on 2026.10.6+ keeps the sessionId, so there is no "old session" to switch back
   to; recover context only from the archived transcript and the handoff note.
+- To roll back this skill package itself, restore the timestamped copy under
+  `/root/.agents/skills/openclaw-zalo-context-rotation-70k.bak.<UTC>/` over the live
+  skill directory. Already-installed runners under the Shared Watchdog Center are
+  separate files; replace or leave them only after reviewing each member's registry.
+- `--force` bypasses the 2026.9.9 version gate. Do not leave a forced install on an
+  unsupported build without a follow-up review; pause the cron block if unsure.

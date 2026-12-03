@@ -30,8 +30,9 @@ def parse_args():
         "--reset-receipt-mode",
         choices=("auto", "new-session-id", "reset-boundary"),
         default="auto",
-        help="OpenClaw 2026.9.x returns a new sessionId after reset; 2026.10.6+ (verified 2026.11.13) keeps the "
-             "sessionId and changes lifecycleRevision with zeroed fresh token counters. 'auto' accepts either proof.",
+        help="Receipt proof after sessions.reset. Older 2026.9.9+ builds return a new sessionId; 2026.10.6+ keeps "
+             "the sessionId and changes lifecycleRevision with zeroed fresh counters. 'auto' (default) accepts either "
+             "proof and is selected by runtime detection.",
     )
     parser.add_argument("--handoff-dir", type=Path,
                         help="Host directory (inside the member workspace, e.g. <data>/.openclaw/workspace/memory) "
@@ -39,6 +40,11 @@ def parse_args():
     parser.add_argument("--handoff-messages", type=int, default=40,
                         help="How many most recent transcript messages to read for the handoff note.")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Override the OpenClaw 2026.9.9 minimum-version gate and the expectedSessionId probe.",
+    )
     args = parser.parse_args()
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", args.agent):
         parser.error("invalid agent")
@@ -57,6 +63,123 @@ def parse_args():
     if not 4 <= args.handoff_messages <= 200:
         parser.error("handoff-messages must be between 4 and 200")
     return args
+
+
+MIN_OPENCLAW = (2026, 9, 9)
+RESET_BOUNDARY_SINCE = (2026, 10, 6)
+VERSION_PATTERN = re.compile(r"(?i)\b(?:openclaw\s+)?(\d{4})\.(\d{1,2})\.(\d{1,2})\b")
+
+
+def parse_openclaw_version(text):
+    if not text:
+        return None
+    match = VERSION_PATTERN.search(text)
+    if not match:
+        return None
+    version = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+    if not (1 <= version[1] <= 12 and 1 <= version[2] <= 31):
+        return None
+    return version
+
+
+def format_openclaw_version(version):
+    return f"{version[0]}.{version[1]}.{version[2]}"
+
+
+def feature_flag(value):
+    if value is True:
+        return "yes"
+    if value is False:
+        return "no"
+    return "unknown"
+
+
+def container_exec(args, shell_command, timeout=30):
+    command = [
+        "docker", "exec", "-e", f"HOME={args.member_home}", args.container,
+        "sh", "-lc", shell_command,
+    ]
+    return subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+
+
+def read_openclaw_version(args):
+    result = container_exec(args, "openclaw --version")
+    raw = "\n".join(part for part in (result.stdout, result.stderr) if part).strip()
+    if result.returncode:
+        raise RuntimeError("openclaw --version failed inside the container")
+    return parse_openclaw_version(raw), raw
+
+
+def probe_openclaw_features(args, version):
+    expected = None
+    try:
+        result = container_exec(
+            args,
+            'bin=$(command -v openclaw); root=$(dirname "$(readlink -f "$bin")"); '
+            'if [ -z "$root" ] || [ ! -d "$root/dist" ]; then echo expectedSessionId=unknown; '
+            'elif grep -ql expectedSessionId "$root/dist"/*.mjs 2>/dev/null; then echo expectedSessionId=yes; '
+            'else echo expectedSessionId=no; fi',
+            timeout=45,
+        )
+        output = result.stdout or ""
+        if "expectedSessionId=yes" in output:
+            expected = True
+        elif "expectedSessionId=no" in output:
+            expected = False
+    except (OSError, subprocess.TimeoutExpired):
+        expected = None
+    if expected is None and version is not None:
+        expected = version >= (2026, 9, 7)
+    reset_boundary = bool(version and version >= RESET_BOUNDARY_SINCE)
+    return {
+        "expected_session_id": expected,
+        "reset_boundary": reset_boundary,
+        "new_session_id_proof": bool(version and version < RESET_BOUNDARY_SINCE),
+        "full_path": reset_boundary,
+        "receipt_mode": "auto",
+    }
+
+
+def require_openclaw_support(args, version, raw, features):
+    forced = bool(getattr(args, "force", False))
+    if version is None:
+        message = (
+            f"cannot parse OpenClaw version from {raw!r}; "
+            "this skill supports OpenClaw 2026.9.9 and newer"
+        )
+        if not forced:
+            raise RuntimeError(message + ". Pass --force to override.")
+        print("openclaw_version=unknown warning=unparsed force=true")
+    elif version < MIN_OPENCLAW:
+        message = (
+            f"OpenClaw {format_openclaw_version(version)} is older than 2026.9.9; "
+            "this skill supports OpenClaw 2026.9.9 and newer"
+        )
+        if not forced:
+            raise RuntimeError(message + ". Pass --force to override.")
+        print(f"openclaw_version={format_openclaw_version(version)} warning=below_minimum force=true")
+    if features.get("expected_session_id") is False and not forced:
+        raise RuntimeError(
+            "this OpenClaw build does not appear to support sessions.reset expectedSessionId; "
+            "pass --force to override"
+        )
+    return features
+
+
+def detect_openclaw(args):
+    version, raw = read_openclaw_version(args)
+    features = probe_openclaw_features(args, version)
+    require_openclaw_support(args, version, raw, features)
+    label = format_openclaw_version(version) if version else "unknown"
+    print(
+        f"openclaw_version={label} min=2026.9.9 "
+        f"expectedSessionId={feature_flag(features.get('expected_session_id'))} "
+        f"reset_boundary={feature_flag(features.get('reset_boundary'))} "
+        f"path={'full' if features.get('full_path') else 'compat'} "
+        f"receipt={features.get('receipt_mode')} "
+        f"force={str(bool(getattr(args, 'force', False))).lower()}"
+    )
+    return version, features
 
 
 def run_rpc(args, method, params):
@@ -302,6 +425,7 @@ def rotate(args):
 
 def main():
     args = parse_args()
+    detect_openclaw(args)
     if args.dry_run:
         return rotate(args)
     os.umask(0o077)

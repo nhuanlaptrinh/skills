@@ -48,13 +48,17 @@ def arguments():
     parser.add_argument("--runtime-name", default="rotate_zalo_sessions_70k.py",
                         help="File name of the runner under <center>/scripts. Use a dedicated name to leave other members' shared runner untouched.")
     parser.add_argument("--reset-receipt-mode", choices=("auto", "new-session-id", "reset-boundary"),
-                        help="Receipt proof passed to the runner. OpenClaw 2026.10.6+ keeps the sessionId on reset: use reset-boundary or auto.")
+                        help="Receipt proof passed to the runner. Default is auto-detected: 'auto' accepts a new sessionId or a reset-boundary receipt.")
     parser.add_argument("--handoff-dir", type=Path,
                         help="Member workspace memory directory (host path) for pre-reset handoff notes.")
     parser.add_argument("--workspace-dir", type=Path,
                         help="Member workspace (host path containing AGENTS.md). When given, the handoff and anti-stall rules are appended idempotently after a backup.")
     parser.add_argument("--resume-paused", action="store_true",
                         help="Re-enable this member's cron block when its only line is a '# PAUSED ... | <expected cron line>' comment.")
+    parser.add_argument("--force", action="store_true",
+                        help="Override the OpenClaw 2026.9.9 minimum-version gate and the expectedSessionId probe.")
+    parser.add_argument("--no-auto-features", action="store_true",
+                        help="Do not auto-enable the 2026.10.6+ handoff runner, workspace rules or memory directory.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--apply", action="store_true")
@@ -71,6 +75,10 @@ def arguments():
             parser.error("paths must be absolute and single-line")
     if any(character in str(args.center_dir) for character in " \t%"):
         parser.error("center path must be cron-safe (no whitespace or percent)")
+    args.runtime_name_explicit = "--runtime-name" in sys.argv
+    args.receipt_mode_explicit = "--reset-receipt-mode" in sys.argv
+    args.handoff_dir_explicit = "--handoff-dir" in sys.argv
+    args.workspace_dir_explicit = "--workspace-dir" in sys.argv
     return args
 
 
@@ -80,6 +88,8 @@ def runtime_options(args):
         options += ["--reset-receipt-mode", args.reset_receipt_mode]
     if args.handoff_dir:
         options += ["--handoff-dir", str(args.handoff_dir)]
+    if getattr(args, "force", False):
+        options += ["--force"]
     return options
 
 
@@ -108,6 +118,36 @@ def plan_agents(args):
     return text if changed else None
 
 
+FULL_RUNTIME_NAME = "rotate_zalo_sessions_70k_handoff.py"
+DEFAULT_RUNTIME_NAME = "rotate_zalo_sessions_70k.py"
+
+
+def load_rotation():
+    import importlib.util
+    path = SCRIPTS / "rotate_zalo_sessions.py"
+    spec = importlib.util.spec_from_file_location("_zalo_rotation_skill", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def apply_detected_features(args, features):
+    """Enable the 2026.10.6+ handoff path when detection says it is supported."""
+    if getattr(args, "no_auto_features", False) or not features.get("full_path"):
+        if not getattr(args, "runtime_name_explicit", True) and not args.runtime_name:
+            args.runtime_name = DEFAULT_RUNTIME_NAME
+        return "compat"
+    if not getattr(args, "runtime_name_explicit", False):
+        args.runtime_name = FULL_RUNTIME_NAME
+    if not getattr(args, "receipt_mode_explicit", False) and not args.reset_receipt_mode:
+        args.reset_receipt_mode = features.get("receipt_mode") or "auto"
+    if not getattr(args, "handoff_dir_explicit", False) and args.handoff_dir is None:
+        args.handoff_dir = args.member_data_dir / ".openclaw/workspace/memory"
+    if not getattr(args, "workspace_dir_explicit", False) and args.workspace_dir is None:
+        args.workspace_dir = args.member_data_dir / ".openclaw/workspace"
+    return "full"
+
+
 def verify_target(args):
     config = args.member_data_dir / ".openclaw/openclaw.json"
     database = args.member_data_dir / ".openclaw/state/openclaw.sqlite"
@@ -127,6 +167,16 @@ def verify_target(args):
     expected = Path(mount["Source"]) / str(internal.relative_to(PurePosixPath(mount["Destination"])))
     if expected.resolve() != config.resolve():
         raise RuntimeError("host member data does not match container HOME mount")
+    rotation = load_rotation()
+    version, features = rotation.detect_openclaw(args)
+    path_kind = apply_detected_features(args, features)
+    print(
+        f"install_path={path_kind} runtime={args.runtime_name} "
+        f"receipt_mode={args.reset_receipt_mode or 'runner-default'} "
+        f"handoff_dir={'set' if args.handoff_dir else 'off'} "
+        f"workspace_dir={'set' if args.workspace_dir else 'off'} "
+        f"auto_features={'off' if getattr(args, 'no_auto_features', False) else 'on'}"
+    )
     command = [sys.executable, str(SCRIPTS / "rotate_zalo_sessions.py"),
                "--container", args.container, "--member-home", args.member_home,
                "--agent", args.agent, "--threshold", str(args.threshold),

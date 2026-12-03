@@ -1,6 +1,6 @@
 ---
 name: openclaw-zalo-context-rotation-70k
-description: Install, inspect or update automatic Zalo context rotation at 70000 tokens for one OpenClaw Docker member. Use when a customer wants long Zalo DM/group sessions reset to reduce context growth while preserving transcript archives and skipping active turns. Includes dry-run, backups, minute cron, threshold overrides, a pre-reset handoff note, an AGENTS.md anti-stall rule, OpenClaw 2026.11.13 compatibility and rollback; does not change Telegram, login or message routing.
+description: Install, inspect or update automatic Zalo context rotation at 70000 tokens for one OpenClaw Docker member. Use when a customer wants long Zalo DM/group sessions reset to reduce context growth while preserving transcript archives and skipping active turns. Includes dry-run, backups, minute cron, threshold overrides, a pre-reset handoff note, an AGENTS.md anti-stall rule, runtime detection for OpenClaw 2026.9.9 and newer, and rollback; does not change Telegram, login or message routing.
 ---
 
 # OpenClaw Zalo Context Rotation 70k
@@ -15,10 +15,12 @@ fast replies or repair Zalo connectivity.
 ## Scope and prerequisites
 
 - Linux Docker host, Python 3.10+, `docker`, root `crontab`, and a running cron service.
+- OpenClaw **2026.9.9 and newer**. The installer and runner detect the version at
+  runtime (`openclaw --version` inside the member container, compared as year.month.day)
+  and probe the installed package for `sessions.reset` support of `expectedSessionId`.
+  Builds older than 2026.9.9 are refused with a clear error unless `--force` is passed.
 - OpenClaw Gateway with `sessions.list`, `sessions.get` and `sessions.reset` RPCs; reset must
-  support `expectedSessionId`. Originally verified on 2026.9.7; also verified on
-  2026.11.13 (see "OpenClaw 2026.10.6+ / 2026.11.13 compatibility"). Check other
-  releases rather than patching bundles or bypassing schema validation.
+  support `expectedSessionId`. Do not patch bundles or bypass schema validation.
 - **Path note:** `--member-data-dir` is `/root/Apps/member_vps/docker-users/data/<member>/root`
   (the host side of the container's `/root` mount, i.e. HOME), NOT `.../data/<member>`
   and not `.../data/<member>/home`. It must directly contain `.openclaw/openclaw.json`
@@ -33,37 +35,54 @@ fast replies or repair Zalo connectivity.
   HOME, data mount and agent first. HOME may be `/root` even when the member's
   visible login directory is `/home/<member>`.
 
+## How version and feature detection works
+
+On every install preflight and every runner start the scripts:
+
+1. Run `openclaw --version` inside the container (for example `OpenClaw 2026.10.6 (fe06181)`).
+2. Parse a year.month.day tuple and compare it with 2026.9.9. Refuse below that
+   floor unless `--force`. An unreadable version is also refused unless `--force`.
+3. Read-only probe: look for `expectedSessionId` in the OpenClaw package under
+   `$(dirname $(readlink -f $(command -v openclaw)))/dist`. If the string is
+   clearly absent, refuse unless `--force`, because the runner always passes
+   `expectedSessionId` on reset. If the probe cannot tell, fall back to the
+   version (supported since 2026.9.7). This probe never calls `sessions.reset`.
+4. Choose the install path:
+   - **full** (OpenClaw 2026.10.6 and newer, when `--no-auto-features` is not set):
+     dedicated runner `rotate_zalo_sessions_70k_handoff.py`, receipt mode `auto`,
+     `--handoff-dir <data>/.openclaw/workspace/memory`, and `--workspace-dir
+     <data>/.openclaw/workspace`. Explicit flags are never overwritten.
+   - **compat** (2026.9.9 up to but not including 2026.10.6, or with
+     `--no-auto-features`): shared runner name, no automatic handoff or AGENTS.md
+     rules. You may still pass those flags by hand. Receipt mode stays `auto`.
+
+`auto` receipt accepts either proof: a new `sessionId` (typical of 2026.9.9–2026.10.5)
+or the 2026.10.6+ reset-boundary (same `sessionId`, new `lifecycleRevision`, zeroed
+fresh token counters). That is why one skill works across 2026.9.9 and newer
+without hardcoded version branches in the reset path.
+
 ## Install for one customer
 
 Set `BASE` to the installed skill folder. Substitute verified member values;
 the example member below is synthetic. `--member-data-dir` is the directory
 directly containing `.openclaw`, not necessarily the member's top-level folder.
+The same command works for any supported OpenClaw; detection picks the path.
 
 ```bash
 BASE=/root/.agents/skills/openclaw-zalo-context-rotation-70k
-python3 "$BASE/scripts/install.py" \
-  --container user-khachmau --member-label khachmau \
-  --member-home /root \
-  --member-data-dir /root/Apps/member_vps/docker-users/data/khachmau/root \
-  --dry-run
-```
-
-For OpenClaw 2026.10.6+ (including 2026.11.13) use the full command below, which adds the
-reset-boundary receipt, the pre-reset handoff note, the AGENTS.md rules and a dedicated
-runner file (so other members' shared runner is never overwritten):
-
-```bash
 D=/root/Apps/member_vps/docker-users/data/<member>/root
 python3 "$BASE/scripts/install.py" \
   --container user-<member> --member-label <member> --member-home /root --member-data-dir "$D" \
-  --runtime-name rotate_zalo_sessions_70k_handoff.py --reset-receipt-mode reset-boundary \
-  --handoff-dir "$D/.openclaw/workspace/memory" --workspace-dir "$D/.openclaw/workspace" \
   --threshold 70000 --dry-run          # add --resume-paused if the member's cron block is a "# PAUSED ... |" comment
 ```
 
-Review the dry-run, then rerun **the same command with `--apply` instead of
+Review the dry-run (it prints `openclaw_version=... path=full|compat` and
+`install_path=...`), then rerun **the same command with `--apply` instead of
 `--dry-run`** only when that customer's rotation is authorized. Creation of
 this skill alone does not authorize installation on other customers.
+
+To keep the short compat path on a 2026.10.6+ member, add `--no-auto-features`.
+To install on a build older than 2026.9.9 after manual review, add `--force`.
 
 Defaults: `--threshold 70000`, `--idle-seconds 180`, `--agent main`, cron every
 minute, at most one reset per run. All are runtime arguments, not customer
@@ -109,22 +128,24 @@ and the main session reports progress; a turn must never end with "đang làm ti
 xong" unless the work continues in that turn or a worker was spawned. These are prompt
 rules, not hard enforcement.
 
-## OpenClaw 2026.10.6+ / 2026.11.13 compatibility
+## Reset receipt compatibility
 
 - `sessions.reset` params are `{key, agentId?, reason?, expectedSessionId?}` (closed schema);
   `sessions.list` / `sessions.get` work through `openclaw gateway call` inside the container.
-- **Reset keeps the same `sessionId`** (`entry.sessionId = existing ?? randomUUID()`), changes
-  `lifecycleRevision` and returns zeroed counters (`inputTokens/outputTokens/totalTokens = 0`,
-  `totalTokensFresh = true`, `updatedAt == sessionStartedAt`). The original receipt check
-  ("sessionId must change") therefore reports failure **after a successful reset**. Use
-  `--reset-receipt-mode reset-boundary` (or `auto`, the default, which accepts either proof).
-  On 2026.9.7 `new-session-id` is the proof.
+- **On 2026.10.6+**, reset keeps the same `sessionId` (`entry.sessionId = existing ?? randomUUID()`),
+  changes `lifecycleRevision` and returns zeroed counters (`inputTokens/outputTokens/totalTokens = 0`,
+  `totalTokensFresh = true`, `updatedAt == sessionStartedAt`). A check that required a new
+  `sessionId` would report failure after a successful reset. `--reset-receipt-mode auto` (the
+  default, also selected by detection) accepts either a new session ID or this reset-boundary
+  proof. Use `new-session-id` or `reset-boundary` only to force one proof.
 - `sessions.list` has no `ok` field and no `incognito` field; the candidate filter tolerates both.
-  `hasMore=false`, `status=done`, `hasActiveRun`, `activeRunIds` and `totalTokensFresh` are present.
+  `hasMore=false`, `status=done`, `hasActiveRun`, `activeRunIds` and `totalTokensFresh` are present
+  on current builds.
 - The old transcript stays archived as a reset boundary; the new context starts empty apart
   from the handoff note and workspace files.
-- The installer refuses to overwrite a shared runner with different bytes: install the
-  updated runner under `--runtime-name` instead of replacing other members' file.
+- The installer refuses to overwrite a shared runner with different bytes: the full path
+  installs the updated runner under a dedicated `--runtime-name` instead of replacing
+  other members' file.
 - A paused install (`# PAUSED ... | * * * * * ...` inside the marker block) needs `--resume-paused`.
 - Host load: the job runs `docker exec ... openclaw gateway call` every minute; the shared
   `run_project.sh` applies a global concurrency limit. Use a slower cron if the host is busy.
@@ -137,7 +158,7 @@ rules, not hard enforcement.
   `hasActiveRun=false`, empty `activeRunIds`, an existing session ID, no archive
   or incognito flag, and at least three minutes since the latest activity.
 - Locks overlapping runs, re-lists immediately before mutation, and passes
-  `expectedSessionId`. Verify a new session ID in the receipt; stop on errors.
+  `expectedSessionId`. Verify the configured receipt proof; stop on errors.
 - Missing metadata, unknown status, partial/paginated listings, active turns,
   stale usage or changed identity fail closed. Do not lower the idle guard or
   clear active state to force a reset.
@@ -152,6 +173,7 @@ rules, not hard enforcement.
 ```bash
 python3 "$BASE/scripts/test_rotation.py"
 python3 "$BASE/scripts/test_installer.py"
+python3 "$BASE/scripts/test_compat.py"
 python3 "$BASE/scripts/rotate_zalo_sessions.py" \
   --container user-khachmau --member-home /root --threshold 70000 --dry-run
 ```
@@ -162,8 +184,8 @@ Check channel health without sending real messages. No candidates is a valid
 result, not a reason to force a production reset. Offline fixture tests do not
 constitute a real delivery/production reset test.
 
-Report scope, threshold, idle gate, schedule, backup path, candidates/resets,
-and whether the installer created or reused the launcher. Update the member
-note and change journal where available. Read
-[references/rollback.md](references/rollback.md) before removing/changing an
-installed policy or recovering a partial installation.
+Report scope, threshold, idle gate, schedule, backup path, detected OpenClaw
+version and install path, candidates/resets, and whether the installer created
+or reused the launcher. Update the member note and change journal where
+available. Read [references/rollback.md](references/rollback.md) before
+removing/changing an installed policy or recovering a partial installation.

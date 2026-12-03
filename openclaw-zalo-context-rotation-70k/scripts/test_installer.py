@@ -27,6 +27,8 @@ class InstallerTests(unittest.TestCase):
             backup_root=root / "backup", agent="main", threshold=70000,
             idle_seconds=180, apply=False, runtime_name="rotate_zalo_sessions_70k.py",
             reset_receipt_mode=None, handoff_dir=None, workspace_dir=None, resume_paused=False,
+            force=False, no_auto_features=False, runtime_name_explicit=False,
+            receipt_mode_explicit=False, handoff_dir_explicit=False, workspace_dir_explicit=False,
         )
         self.registry = {"unrelated": {"run_command": "true", "type": "python"}}
         self.cron = "15 6 * * * /usr/bin/true\n"
