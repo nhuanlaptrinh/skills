@@ -192,7 +192,7 @@ test("active plugin integration uses plain numbered text but leaves media sends 
   const module = new SourceTextModule(`${readFileSync(file, "utf8")}\nexport { preparePlainZalouserText };`, { context, identifier: pathToFileURL(file).href });
   await module.link(async (specifier) => {
     let namespace;
-    if (specifier.endsWith("/zalo-text-delivery-guard/guard.mjs")) namespace = { sendGuardedText: (params) => fixture.guard.send(params) };
+    if (specifier.endsWith("/zalo-text-delivery-guard/guard.mjs")) namespace = { sendGuardedText: (params) => fixture.guard.send(params), numericErrorCode };
     else {
       const path = specifier.startsWith(".") ? join(base, specifier) : specifier.startsWith("node:") ? specifier : resolve.resolve(specifier);
       namespace = { ...await import(path.startsWith("node:") ? path : pathToFileURL(path).href) };

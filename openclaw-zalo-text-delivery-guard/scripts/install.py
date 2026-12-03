@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -87,23 +88,51 @@ class WatchdogBusy(RuntimeError):
 
 RUNTIME = '''import json,os,pathlib,shutil,subprocess,sys,time
 request=json.load(sys.stdin)
+def real_gateway_pids():
+ out=[]
+ r=subprocess.run(["pgrep","-f","gateway run"],capture_output=True,text=True)
+ for p in r.stdout.split():
+  try:
+   argv=[x for x in pathlib.Path("/proc/"+p+"/cmdline").read_bytes().decode(errors="replace").split("\\0") if x]
+  except Exception:
+   continue
+  if len(argv)<3 or argv[-2:]!=["gateway","run"]:continue
+  exe=os.path.basename(argv[0])
+  if exe in ("sh","bash","dash","timeout","pgrep"):continue
+  if not (exe.startswith("node") or exe.startswith("openclaw")):continue
+  out.append(p)
+ if out:
+  return out
+ r=subprocess.run(["pgrep","-f","^openclaw-gateway$"],capture_output=True,text=True)
+ return [p for p in r.stdout.strip().splitlines() if p]
 pid=None
 for attempt in range(45):
- result=subprocess.run(["pgrep","-f","^openclaw-gateway$"],capture_output=True,text=True)
- found=result.stdout.strip().splitlines()
- if result.returncode==0 and len(found)==1:pid=found[0];break
- if len(found)>1:raise SystemExit("Multiple Gateways")
+ found=real_gateway_pids()
+ if len(found)==1:pid=found[0];break
+ if len(found)>1:raise SystemExit("Multiple Gateways: "+",".join(found))
  time.sleep(1)
-if not pid:raise SystemExit("Gateway unavailable")
+if not pid:raise SystemExit("Gateway unavailable (no 'gateway run' or openclaw-gateway process)")
 env=dict(os.environ)
 for item in pathlib.Path("/proc/"+pid+"/environ").read_bytes().split(b"\\0"):
  if b"=" in item:
   key,value=item.split(b"=",1);env[key.decode()]=value.decode()
 if request=="info":
- status=pathlib.Path("/proc/"+pid+"/status").read_text()
- parent=next(line.split()[1] for line in status.splitlines() if line.startswith("PPid:"))
- manager=pathlib.Path("/proc/"+parent+"/comm").read_text().strip()
- core=pathlib.Path(shutil.which("openclaw",path=env.get("PATH"))).resolve().parent/"dist"
+ manager="unknown"
+ cur=pid
+ for hop in range(6):
+  status=pathlib.Path("/proc/"+cur+"/status").read_text()
+  parent=next(line.split()[1] for line in status.splitlines() if line.startswith("PPid:"))
+  if parent in ("0",cur):break
+  comm=pathlib.Path("/proc/"+parent+"/comm").read_text().strip()
+  cmd=pathlib.Path("/proc/"+parent+"/cmdline").read_bytes().replace(b"\\0",b" ").decode(errors="replace")
+  if comm=="supervisord":manager="supervisord";break
+  if "openclaw-gateway-watchdog.sh" in cmd:manager="watchdog";break
+  cur=parent
+ argv=[x for x in pathlib.Path("/proc/"+pid+"/cmdline").read_bytes().decode(errors="replace").split("\\0") if x]
+ core=None
+ for token in argv:
+  if token.endswith("openclaw.mjs"):core=pathlib.Path(token).resolve().parent/"dist"
+ if core is None:core=pathlib.Path(shutil.which("openclaw",path=env.get("PATH"))).resolve().parent/"dist"
  print(json.dumps({"home":env.get("HOME"),"pid":int(pid),"manager":manager,"coreDist":str(core)}))
 else:
  os.execvpe("timeout",["timeout","--kill-after=5s","60s","openclaw",*request],env)
@@ -113,12 +142,45 @@ else:
 def command(arguments, *, input_text=None, check=True, timeout=150):
     result = subprocess.run(arguments, input=input_text, capture_output=True, text=True, timeout=timeout)
     if check and result.returncode:
-        raise RuntimeError(f"Command failed: {arguments[0]} (exit {result.returncode})")
+        raise RuntimeError(f"Command failed: {' '.join(str(x) for x in arguments[:4])[:160]} (exit {result.returncode}): stderr={ (result.stderr or '').strip()[-600:] !r}")
     return result
 
 
 def runtime(container, arguments, check=True):
     return command(["docker", "exec", "-i", container, "python3", "-c", RUNTIME], input_text=json.dumps(arguments), check=check)
+
+
+def restart_gateway(container, manager, old_pid=None, member_home="/root"):
+    if manager == "supervisord":
+        command(["docker", "exec", container, "supervisorctl", "restart", "openclaw-gateway"])
+        return
+    if manager != "watchdog":
+        raise RuntimeError(f"Cannot restart gateway with manager={manager}")
+    # watchdog: TERM the launcher recorded in gateway.pid; the watchdog restarts it on its normal path
+    pid_file = str(PurePosixPath(member_home) / ".openclaw/gateway.pid")
+    command(["docker", "exec", container, "sh", "-c", "kill -TERM $(cat " + shlex.quote(pid_file) + ")"])
+    deadline = time.monotonic() + 240
+    while time.monotonic() < deadline:
+        time.sleep(3)
+        result = runtime(container, "info", check=False)
+        if result.returncode == 0:
+            try:
+                if old_pid is None or json.loads(result.stdout)["pid"] != old_pid:
+                    return
+            except Exception:
+                pass
+    raise RuntimeError("Gateway did not come back after watchdog restart")
+
+
+def doctor_snapshot(container):
+    # plugins doctor can come back empty/rc=1 while the gateway is busy; retry for a non-empty report
+    result = None
+    for attempt in range(4):
+        result = runtime(container, ["plugins", "doctor"], check=False)
+        if result.stdout.strip() or result.returncode == 0:
+            break
+        time.sleep(10)
+    return result
 
 
 def digest(value):
@@ -331,16 +393,32 @@ def locate_bundle_files(setup):
 
 def execute(arguments):
     info = json.loads(runtime(arguments.container, "info").stdout)
-    if info["home"] != arguments.member_home or info["manager"] != "supervisord":
-        raise ValueError("Actual HOME or Gateway manager does not match supplied member")
-    data = Path(arguments.member_data_dir).resolve()
-    state = data / ".openclaw"
-    if not (state / "openclaw.json").is_file():
-        raise ValueError("member-data-dir must directly contain active .openclaw")
-    mounts = json.loads(command(["docker", "inspect", arguments.container]).stdout)[0]["Mounts"]
-    matches = [mount for mount in mounts if mount["Destination"] == arguments.member_home and Path(mount["Source"]).resolve() == data]
-    if len(matches) != 1:
-        raise ValueError("Supplied member directory does not match the active HOME Docker mount")
+    manager = info["manager"]
+    in_container = bool(getattr(arguments, "in_container_data", False))
+    if info["home"] != arguments.member_home or manager not in ("supervisord", "watchdog"):
+        raise ValueError("Actual HOME or Gateway manager does not match supplied member (manager=%s)" % manager)
+    if manager == "watchdog" and not in_container:
+        raise ValueError("watchdog-managed member requires --in-container-data")
+    inspected = json.loads(command(["docker", "inspect", arguments.container]).stdout)[0]
+    mounts = inspected["Mounts"]
+    if in_container:
+        if any(mount["Destination"] == arguments.member_home or arguments.member_home.startswith(mount["Destination"].rstrip("/") + "/") for mount in mounts):
+            raise ValueError("--in-container-data used but HOME is bind-mounted; use --member-data-dir")
+        init_pid = int(inspected["State"]["Pid"])
+        data = Path(f"/proc/{init_pid}/root" + arguments.member_home.rstrip("/"))
+        resolve = lambda p: Path(os.path.normpath(str(p)))
+        state = data / ".openclaw"
+        if not (state / "openclaw.json").is_file():
+            raise ValueError("container HOME does not contain active .openclaw")
+    else:
+        data = Path(arguments.member_data_dir).resolve()
+        resolve = lambda p: p.resolve()
+        state = data / ".openclaw"
+        if not (state / "openclaw.json").is_file():
+            raise ValueError("member-data-dir must directly contain active .openclaw")
+        matches = [mount for mount in mounts if mount["Destination"] == arguments.member_home and Path(mount["Source"]).resolve() == data]
+        if len(matches) != 1:
+            raise ValueError("Supplied member directory does not match the active HOME Docker mount")
     config_hash = digest((state / "openclaw.json").read_bytes())
     version = runtime(arguments.container, ["--version"]).stdout
     inspection = runtime(arguments.container, ["plugins", "inspect", "zalouser"]).stdout
@@ -357,11 +435,11 @@ def execute(arguments):
     home = PurePosixPath(arguments.member_home)
     relative = PurePosixPath(entry).relative_to(home)
     host_entry = data / str(relative)
-    host_entry.resolve().relative_to(data)
+    resolve(host_entry).relative_to(data)
     setup = host_entry.parent / ".setup"
     files = locate_bundle_files(setup)
     for path in files.values():
-        if not path.is_file() or path.resolve().parent != setup.resolve():
+        if not path.is_file() or resolve(path).parent != resolve(setup):
             raise ValueError("Bundle path escaped the active setup directory")
     original = {name: path.read_text() for name, path in files.items()}
     tool_home = str(home / ".openclaw/tools/zalo-text-delivery-guard")
@@ -369,12 +447,13 @@ def execute(arguments):
     patched = patch_sources(original, tool_home + "/guard.mjs")
     baseline = channel_health(runtime(arguments.container, ["channels", "status", "--probe"]).stdout)
     runtime(arguments.container, ["config", "validate"])
-    doctor = runtime(arguments.container, ["plugins", "doctor"], check=False)
+    doctor = doctor_snapshot(arguments.container)
     if digest((state / "openclaw.json").read_bytes()) != config_hash:
         raise RuntimeError("Config changed during preflight")
     helper = (ASSETS / "guard.mjs").read_bytes()
     if (tool_host / "guard.mjs").exists() and (tool_host / "guard.mjs").read_bytes() != helper:
-        raise ValueError("Different existing delivery guard payload; review before overwriting")
+        if not getattr(arguments, "replace_stale_guard", False) or any("zalo-text-delivery-guard/guard.mjs" in text for text in original.values()):
+            raise ValueError("Different existing delivery guard payload; review before overwriting")
     changed = any(original[name] != patched[name] for name in files) or not (tool_host / "guard.mjs").exists()
     manifest = {"schema": 1, "version": detected_version, "pluginVersion": plugin_version, "pluginSetup": str(PurePosixPath(entry).parent / ".setup"), "coreDist": info["coreDist"], "files": {name: path.name for name, path in files.items()},
                 "sources": {name: str(PurePosixPath(entry).parent / ".setup" / path.name) for name, path in files.items()}, "guardHash": digest(helper), "bundleHashes": {name: digest(patched[name].encode()) for name in files}}
@@ -430,35 +509,48 @@ def execute(arguments):
             if original[name] != patched[name]:
                 atomic_write(path, patched[name].encode(), path.stat().st_mode & 0o777)
         if changed:
-            command(["docker", "exec", arguments.container, "supervisorctl", "restart", "openclaw-gateway"])
-        runtime(arguments.container, ["config", "validate"])
-        after_doctor = runtime(arguments.container, ["plugins", "doctor"], check=False)
-        if after_doctor.returncode and (after_doctor.returncode != doctor.returncode or after_doctor.stdout != doctor.stdout):
-            raise RuntimeError("New plugin validation diagnostic")
+            restart_gateway(arguments.container, manager, info["pid"], arguments.member_home)
+        validated = None
+        for attempt in range(80):  # wait out startup migrations / sqlite maintenance before the CLI can read state
+            validated = runtime(arguments.container, ["config", "validate"], check=False)
+            if validated.returncode == 0:
+                break
+            time.sleep(8)
+        else:
+            raise RuntimeError("config validate never succeeded after restart")
         after = None
-        for attempt in range(3):
-            after = channel_health(runtime(arguments.container, ["channels", "status", "--probe"]).stdout)
-            if not any(baseline[name] and not after[name] for name in ["zalo", "telegram"]):
+        for attempt in range(45):
+            probe = runtime(arguments.container, ["channels", "status", "--probe"], check=False)
+            after = channel_health(probe.stdout)
+            if probe.returncode == 0 and not any(baseline[name] and not after[name] for name in ["zalo", "telegram"]):
                 break
             time.sleep(8)
         else:
             raise RuntimeError("Previously healthy channel regressed after reload")
+        after_doctor = doctor_snapshot(arguments.container)
+        new_lines = sorted(set(l.strip() for l in after_doctor.stdout.splitlines() if l.strip()) - set(l.strip() for l in doctor.stdout.splitlines() if l.strip()))
+        if after_doctor.returncode and (not doctor.returncode or new_lines):
+            raise RuntimeError("New plugin validation diagnostic: " + " | ".join(new_lines)[:600])
         final_info = json.loads(runtime(arguments.container, "info").stdout)
-        if final_info["manager"] != "supervisord" or digest((state / "openclaw.json").read_bytes()) != config_hash:
+        if final_info["manager"] != manager or digest((state / "openclaw.json").read_bytes()) != config_hash:
             raise RuntimeError("Gateway ownership or config changed")
         report.update({"offline_tests_passed": passed, "config_unchanged": True, "after": after, "gateway_pid": final_info["pid"], "restarted": changed})
         atomic_write(backup / "result.json", json.dumps(report, indent=2).encode(), 0o600)
         print(json.dumps(report))
     except Exception:
         if mutated:
-            command(["docker", "exec", arguments.container, "supervisorctl", "stop", "openclaw-gateway"], check=False)
+            if manager == "supervisord":
+                command(["docker", "exec", arguments.container, "supervisorctl", "stop", "openclaw-gateway"], check=False)
             for name, path in files.items():
                 atomic_write(path, (backup / (name + ".mjs")).read_bytes(), path.stat().st_mode & 0o777)
             if (backup / "previous-tools").exists():
                 for path in (backup / "previous-tools").rglob("*"):
                     if path.is_file():
                         atomic_write(tool_host / path.relative_to(backup / "previous-tools"), path.read_bytes(), path.stat().st_mode & 0o777)
-            command(["docker", "exec", arguments.container, "supervisorctl", "start", "openclaw-gateway"])
+            if manager == "supervisord":
+                command(["docker", "exec", arguments.container, "supervisorctl", "start", "openclaw-gateway"])
+            else:
+                restart_gateway(arguments.container, manager, None, arguments.member_home)
         print(json.dumps({"member": arguments.member_label, "backup": str(backup), "rolled_back": mutated}), file=sys.stderr)
         raise
     finally:
@@ -468,15 +560,22 @@ def execute(arguments):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--container", required=True)
-    parser.add_argument("--member-data-dir", required=True)
+    parser.add_argument("--member-data-dir", default="", help="host path of the bind-mounted HOME; required unless --in-container-data")
     parser.add_argument("--member-home", required=True)
     parser.add_argument("--member-label", required=True)
     parser.add_argument("--lock-wait-seconds", type=int, default=180)
     parser.add_argument("--force", action="store_true", help="allow OpenClaw/plugin older than 2026.9.9 or unparseable version (anchors are still required)")
+    parser.add_argument("--in-container-data", action="store_true", help="HOME is not a bind mount: operate on it through /proc/<container-init>/root (watchdog-managed members)")
+    parser.add_argument("--replace-stale-guard", action="store_true", help="reviewed: overwrite an old guard.mjs in tools/ only when no live bundle imports it")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true")
     mode.add_argument("--dry-run", action="store_true")
     arguments = parser.parse_args()
+    if arguments.in_container_data:
+        if arguments.member_data_dir:
+            parser.error("use either --member-data-dir or --in-container-data, not both")
+    elif not arguments.member_data_dir:
+        parser.error("--member-data-dir is required unless --in-container-data is set")
     if not re.fullmatch(r"[a-z0-9_-]+", arguments.member_label):
         parser.error("Invalid member label")
     if arguments.container != "user-" + arguments.member_label:

@@ -15,8 +15,6 @@ Profiles:
 
 Verified with the real 2026.9.9 / 10.6 / 11.13 bundles (`scripts/fixtures/`) and, for 10.6 and 11.13, the full 15-case acceptance suite against the npm-installed plugin. The legacy patch output is byte-identical to the previous installer. An unrecognized future layout is refused rather than guessed. It resolves the active generation and Docker mount instead of patching all cached bundles.
 
-Verified bundle layouts: zalouser 2026.9.9 and 2026.10.6 (patched output byte-identical, passes `node --check`). Layout of 2026.11.13 differs (send API throws stringified errors, no numeric error code, receipts built elsewhere): the installer refuses it cleanly ("Unsupported Zalo bundle layout") instead of guessing; adding that layout needs a dedicated review. It resolves the active generation and Docker mount instead of patching all cached bundles.
-
 All text-only Zalo replies, not just OCR, become plain rendered text with visible list numbers/bullets and link destinations. Parts include `[index/total]` and never exceed 1,000 UTF-16 units; grapheme boundaries and every rendered character are preserved. Replies to one destination are serialized, require a platform message ID per part, and have a 600 ms inter-part delay.
 
 Only explicit numeric API rejections without receipts allow one retry after 900 ms. Unknown/timeout/missing-receipt results, attachments and already acknowledged parts must not be blindly replayed. Partial receipts remain available to the native core. This is not cross-restart resume or proof of device receipt/read status.
@@ -31,15 +29,38 @@ Read the VPS Second AI Brain, member project note, applicable `AGENTS.md` and pr
 
 ```bash
 SKILL=/root/.agents/skills/openclaw-zalo-text-delivery-guard
+# supervisord + bind-mounted HOME (the usual case, 2026.9.9–12.1)
 python3 "$SKILL/scripts/install.py" --container user-<member> --member-data-dir /root/Apps/member_vps/docker-users/data/<member>/root --member-home /root --member-label <member> --dry-run
 python3 "$SKILL/scripts/install.py" --container user-<member> --member-data-dir /root/Apps/member_vps/docker-users/data/<member>/root --member-home /root --member-label <member> --apply
+
+# watchdog-managed member whose HOME is not a bind mount (data lives inside the container)
+python3 "$SKILL/scripts/install.py" --container user-<member> --member-home /root --member-label <member> --in-container-data --dry-run
+python3 "$SKILL/scripts/install.py" --container user-<member> --member-home /root --member-label <member> --in-container-data --apply
 ```
 
-Dry-run performs compatibility and passive health checks only. Apply holds existing member watchdog locks when available, creates a private timestamped backup, validates staged syntax and all offline tests, installs narrow hooks plus the member-local payload, and restarts only the existing Supervisor Gateway if code changed. Re-running an unchanged installation is idempotent and does not restart it.
+`--in-container-data` and `--member-data-dir` are mutually exclusive. `--replace-stale-guard` may be added after review to overwrite an old `tools/…/guard.mjs` only when no live bundle imports it; hash and payload checks still apply, and this is not `--force`. `--force` only bypasses the version gate, never the anchors.
 
-Backups include exact bundles, any previous payload, config and consistent existing main/state SQLite snapshots. The installer never changes config, credentials, models, cron, shared core, queues or session content. It fails on ambiguous generation/mount/anchors, changed files during staging, versions older than 2026.9.9 (without --force), unmatched bundle anchors, missing Supervisor ownership or new validation faults. On failure after mutation it restores only its own changed files and the original Gateway service; it never restores live session databases routinely.
+Dry-run performs compatibility and passive health checks only. Apply holds existing member watchdog locks when available, creates a private timestamped backup, validates staged syntax and all offline tests, installs narrow hooks plus the member-local payload, and restarts the existing Gateway (Supervisor `openclaw-gateway`, or the watchdog launcher via TERM on `$HOME/.openclaw/gateway.pid`) if code changed. After a restart it waits until `config validate` succeeds and `channels status --probe` shows no regression before accepting the install. Re-running an unchanged installation is idempotent and does not restart it.
+
+Backups include exact bundles, any previous payload, config and consistent existing main/state SQLite snapshots. The installer never changes config, credentials, models, cron, shared core, queues or session content. It fails on ambiguous generation/mount/anchors, changed files during staging, versions older than 2026.9.9 (without --force), unmatched bundle anchors, an unrecognized Gateway manager, a missing bind-mount when `--member-data-dir` is used, or new validation faults. On failure after mutation it restores only its own changed files and the original Gateway service; it never restores live session databases routinely.
 
 If Zalo was already unauthenticated, the guard can be installed, but the report must still say Zalo is not usable. Do not initiate QR login, replace credentials or replay queues without separate owner authorization. A healthy preexisting Zalo/Telegram channel must remain healthy after the controlled reload; the installer uses a reconnect grace window before declaring a regression.
+
+## OpenClaw 2026.12.1
+
+From 2026.12.1 the live Gateway process is `node … openclaw.mjs gateway run` (or `openclaw gateway run`), not the old process name `openclaw-gateway`. The installer finds the PID by reading `/proc/<pid>/cmdline` for a node/openclaw argv ending in `gateway run`, and skips `sh`/`bash`/`dash`/`timeout`/`pgrep` wrappers. On 2026.9.9–11.x, if no such process exists, it still falls back to `pgrep -f ^openclaw-gateway$`. Core `dist` is taken from the `openclaw.mjs` argument when present, otherwise from `which openclaw`. Manager detection walks up to six parent processes and accepts `supervisord` or a command line containing `openclaw-gateway-watchdog.sh`.
+
+Failed Docker/CLI commands now surface a short command prefix plus the trailing stderr in the `RuntimeError`, instead of only `docker (exit 1)`.
+
+After a Gateway restart the installer waits for readiness before acceptance: `config validate` may be retried while startup migrations or SQLite maintenance run, then `channels status --probe` must keep previously healthy Zalo/Telegram channels healthy. `plugins doctor` is compared by new warning lines (and retried if the first report is empty while the Gateway is still busy), not by a raw stdout mismatch during startup.
+
+### Long-text behaviour
+
+Without the guard, 2026.12.1 already splits Zalo text at a hard 2000 UTF-16-unit cap and sends the parts in sequence, with no `[index/total]` prefix and no retry. If a middle part fails, later parts are dropped. A reply of about 1000 words (6000+ characters) becomes three or four native parts.
+
+With the guard, parts are still capped at 1,000 UTF-16 units and labelled `[index/total]`. Each later part is sent only after Zalo acknowledges a platform message ID for the previous one. The conservative retry policy is unchanged: only an explicit numeric API rejection with no receipt is retried once.
+
+Verified on OpenClaw 2026.12.1 on 2026-12-03 (Asia/Saigon) with `anhlaptrinhthu` (supervisord, bind-mounted HOME) and `dinh` (watchdog/wrapper, data inside the container). Offline acceptance was 15/15 on both members.
 
 ## Verification and handoff
 
