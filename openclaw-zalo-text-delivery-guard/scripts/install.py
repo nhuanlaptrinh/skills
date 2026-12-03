@@ -39,24 +39,46 @@ def check_version(text, label, force=False):
     return ".".join(str(part) for part in version)
 
 
-# (source, label, literal-or-regex). Located by code content, tolerant of indentation.
-ANCHORS = [
+# (source, label, regex). Located by code content, tolerant of indentation.
+# COMMON anchors exist in every supported layout; each profile adds its own.
+COMMON_ANCHORS = [
     ("send", "send: node:crypto randomUUID import", r'import \{ randomUUID \} from "node:crypto";\n'),
     ("send", "send: ZALO_TEXT_LIMIT constant", r"const ZALO_TEXT_LIMIT = 2e3;"),
     ("send", "send: onDeliveryResult/transportOptions destructure", r"[ \t]*const \{ onDeliveryResult, \.\.\.transportOptions \} = options;\n"),
     ("monitor", "monitor: normalizedTo", r"[ \t]*const normalizedTo = isGroup \? `zalouser:group:\$\{chatId\}` : `zalouser:\$\{chatId\}`;\n"),
+]
+# legacy profile: 2026.9.9 - 2026.10.x. sendZaloTextMessage returns {ok,errorCode,errorKind,receipt}.
+LEGACY_ANCHORS = [
     ("monitor", "monitor: bodyForAgent: rawBody", r"[ \t]*bodyForAgent: rawBody,"),
     ("low", "low-level: node:crypto randomUUID import", r'import \{ randomUUID \} from "node:crypto";\n'),
     ("low", "low-level: error + createZalouserSendReceipt", r"[ \t]*error: formatErrorMessage\(error\),\n[ \t]*receipt: createZalouserSendReceipt\(\{\n[ \t]*messageId: textMessageId,"),
 ]
+# modern profile: 2026.11.x. sendZaloTextMessage throws a stringified Error and returns {messageId, receipt}.
+MODERN_ANCHORS = [
+    ("monitor", "monitor: bodyForAgent shorthand property", r"[ \t]*bodyForAgent,\n"),
+    ("low", "low-level: stringified send error throw", r'[ \t]*throw toStringifiedError\(formatErrorMessage\(error\) \|\| "Failed to send Zalouser message"\);\n'),
+    ("send", "send: createAcceptedChannelDeliveryResult/createChannelPartialDeliveryError import", r"createAcceptedChannelDeliveryResult[^\n]*from \"openclaw/plugin-sdk/channel-inbound\";"),
+]
+PROFILES = {"legacy": LEGACY_ANCHORS, "modern": MODERN_ANCHORS}
+
+
+def _missing(sources, anchors):
+    return [label for name, label, pattern in anchors if len(re.findall(pattern, sources[name])) != 1]
+
+
+def detect_profile(sources):
+    """Return (profile, []) when the common anchors plus one profile's anchors match, else (None, missing-for-best-profile)."""
+    common = _missing(sources, COMMON_ANCHORS)
+    results = {name: _missing(sources, anchors) for name, anchors in PROFILES.items()}
+    for name, missing in results.items():
+        if not common and not missing:
+            return name, []
+    best = min(results.values(), key=len)
+    return None, common + best
 
 
 def missing_anchors(sources):
-    problems = []
-    for name, label, pattern in ANCHORS:
-        if len(re.findall(pattern, sources[name])) != 1:
-            problems.append(label)
-    return problems
+    return detect_profile(sources)[1]
 
 
 class WatchdogBusy(RuntimeError):
@@ -116,6 +138,67 @@ def regex_insert_after(source, pattern, addition):
     return source[:matches[0].end()] + addition + source[matches[0].end():]
 
 
+MODERN_DISPATCH = '''\tif (!transportOptions.mediaUrl) {
+\t\tconst acceptedZaloResults = [];
+\t\treturn sendGuardedText({
+\t\t\tthreadId,
+\t\t\ttext: transportOptions.textMode === "markdown" ? preparePlainZalouserText(text) : text,
+\t\t\toptions: { ...transportOptions, textChunkLimit: transportOptions.textChunkLimit ?? ZALO_TEXT_LIMIT },
+\t\t\tsend: async (guardThreadId, part, partOptions) => {
+\t\t\t\ttry {
+\t\t\t\t\tconst sent = await sendZaloTextMessage(guardThreadId, part, partOptions);
+\t\t\t\t\tacceptedZaloResults.push(sent);
+\t\t\t\t\tconst ids = (sent?.receipt?.platformMessageIds ?? (sent?.messageId ? [sent.messageId] : [])).filter((value) => typeof value === "string" && value.trim());
+\t\t\t\t\treturn { ...sent, ok: true, receipt: { ...sent?.receipt, platformMessageIds: ids } };
+\t\t\t\t} catch (error) {
+\t\t\t\t\t// Conservative: retry only when the API itself rejected with an explicit nonzero numeric code.
+\t\t\t\t\tconst textCode = /\\bcode\\s*[=:]\\s*(-?\\d{1,8})\\b/i.exec(String(error?.message ?? ""))?.[1];
+\t\t\t\t\tconst errorCode = numericErrorCodeOf(error?.errorCode) ?? numericErrorCodeOf(textCode);
+\t\t\t\t\tconst explicit = errorCode !== null && errorCode !== 0 && (error?.errorKind === "api_rejected" || (error?.errorKind === undefined && textCode !== undefined));
+\t\t\t\t\treturn { ok: false, errorCode, errorKind: explicit ? "api_rejected" : "unknown", error: String(error?.message ?? error), receipt: { platformMessageIds: [] } };
+\t\t\t\t}
+\t\t\t},
+\t\t\tonDeliveryResult,
+\t\t\tcreateReceipt: (info) => ({ platformMessageIds: info.platformMessageIds, threadId: info.threadId, kind: info.kind }),
+\t\t\tcreatePartialError: (error) => createChannelPartialDeliveryError(error, createAcceptedChannelDeliveryResult({ results: acceptedZaloResults }))
+\t\t});
+\t}
+'''
+
+
+def patch_modern(patched, imports):
+    """Profile for layouts where the low-level sender throws stringified errors (2026.11.x)."""
+    patched["send"] = replace_once(patched["send"], imports["send"], imports["send"] + 'import { numericErrorCode as numericErrorCodeOf } from ' + imports["send"].split(" from ", 1)[1])
+    helper = '''const ZALO_TEXT_LIMIT = 2e3;
+function preparePlainZalouserText(input) {
+\treturn renderMarkdownWithAttributedRanges(parseSharedIR(input), {
+\t\tstyleMap: {},
+\t\trenderLink: (link, label) => link.href === label ? "" : ` (${link.href})`,
+\t\ttrimEnd: false
+\t}).text;
+}'''
+    patched["send"] = replace_once(patched["send"], "const ZALO_TEXT_LIMIT = 2e3;", helper)
+    patched["send"] = regex_insert_after(patched["send"], r"[ \t]*const \{ onDeliveryResult, \.\.\.transportOptions \} = options;\n", MODERN_DISPATCH)
+    patched["monitor"] = imports["monitor"] + patched["monitor"]
+    patched["monitor"] = regex_insert_after(patched["monitor"], r"[ \t]*const normalizedTo = isGroup \? `zalouser:group:\$\{chatId\}` : `zalouser:\$\{chatId\}`;\n", "\tconst textDeliveryContext = getTextDeliveryContext(chatId, { profile: account.profile, isGroup });\n")
+    patched["monitor"] = re.sub(r"([ \t]*)bodyForAgent,\n", lambda m: m.group(1) + "bodyForAgent: textDeliveryContext ? `${bodyForAgent}\\n\\n${textDeliveryContext}` : bodyForAgent,\n", patched["monitor"], count=1)
+    patched["low"] = imports["low"] + patched["low"]
+
+    def low_replacement(m):
+        i = m.group(1)
+        return (f"{i}const stringifiedSendError = toStringifiedError(formatErrorMessage(error) || \"Failed to send Zalouser message\");\n"
+                f"{i}stringifiedSendError.errorCode = numericErrorCode(error?.code);\n"
+                f'{i}stringifiedSendError.errorKind = error?.name === "ZcaApiError" && numericErrorCode(error?.code) !== null && numericErrorCode(error?.code) !== 0 ? "api_rejected" : "unknown";\n'
+                f"{i}throw stringifiedSendError;\n")
+    patched["low"] = re.sub(r'([ \t]*)throw toStringifiedError\(formatErrorMessage\(error\) \|\| "Failed to send Zalouser message"\);\n', low_replacement, patched["low"], count=1)
+    old_gap, new_gap = "const LISTENER_WATCHDOG_MAX_GAP_MS = 35e3;", "const LISTENER_WATCHDOG_MAX_GAP_MS = 180e3;"
+    if old_gap in patched["low"]:
+        patched["low"] = replace_once(patched["low"], old_gap, new_gap)
+    elif patched["low"].count(new_gap) != 1:
+        raise ValueError("Unreviewed watchdog setting")
+    return patched
+
+
 def patch_sources(sources, guard_path):
     imports = {
         "send": f'import {{ sendGuardedText }} from {json.dumps(guard_path)};\n',
@@ -126,15 +209,17 @@ def patch_sources(sources, guard_path):
     if any(present):
         if not all(present) or any(imports[name] not in sources[name] for name in imports):
             raise ValueError("Partial or differently scoped guard installation; inspect manually")
-        markers = {"send": "function preparePlainZalouserText(input)", "monitor": "bodyForAgent: textDeliveryContext ?", "low": 'errorKind: error?.name === "ZcaApiError"'}
+        markers = {"send": "function preparePlainZalouserText(input)", "monitor": "bodyForAgent: textDeliveryContext ?", "low": 'error?.name === "ZcaApiError" && numericErrorCode'}
         if any(marker not in sources[name] for name, marker in markers.items()):
             raise ValueError("Unrecognized existing guard implementation")
         return dict(sources)
-    problems = missing_anchors(sources)
+    profile, problems = detect_profile(sources)
     if problems:
         raise ValueError("Unsupported Zalo bundle layout (nothing was patched); anchors not found exactly once: " + "; ".join(problems))
     patched = dict(sources)
     patched["send"] = replace_once(patched["send"], 'import { randomUUID } from "node:crypto";\n', 'import { randomUUID } from "node:crypto";\n' + imports["send"])
+    if profile == "modern":
+        return patch_modern(patched, imports)
     helper = '''const ZALO_TEXT_LIMIT = 2e3;
 function preparePlainZalouserText(input) {
 \treturn renderMarkdownWithAttributedRanges(parseSharedIR(input), {
@@ -177,6 +262,19 @@ function preparePlainZalouserText(input) {
     return patched
 
 
+def acceptance_passed(output):
+    """Return the pass count when every case ran: pass == tests, no fail/skip/cancel, at least 15 cases."""
+    def count(name):
+        match = re.search(r"(?:# |ℹ )" + name + r" (\d+)\b", output)
+        return int(match.group(1)) if match else None
+    tests, passed = count("tests"), count("pass")
+    if tests is None or passed is None or tests < 15 or passed != tests:
+        return None
+    if any(count(name) not in (None, 0) for name in ("fail", "skipped", "cancelled", "todo")):
+        return None
+    return passed
+
+
 def channel_health(output):
     lines = [line for line in output.splitlines() if line.startswith(("- Zalo Personal", "- Telegram"))]
     return {"zalo": any(line.startswith("- Zalo Personal") and re.search(r"(?:,|\s)running(?:,|\s)", line) and "works" in line for line in lines),
@@ -211,6 +309,26 @@ def member_locks(label):
         yield len(lock_paths)
 
 
+def locate_bundle_files(setup):
+    """Find the monitor, sender and low-level sender by code content (file hashes change per release)."""
+    monitor_files = []
+    for path in sorted(setup.glob("monitor-*.mjs")):
+        text = path.read_text()
+        if "zalouser:group:" in text and re.search(r'import \{ n as sendMessageZalouser \} from "\./send-[^/]+\.mjs";', text):
+            monitor_files.append(path)
+    if len(monitor_files) != 1:
+        raise ValueError("Native Zalo monitor is ambiguous or not found")
+    monitor = monitor_files[0]
+    sender_import = re.findall(r'import \{ n as sendMessageZalouser \} from "\./(send-[^/]+\.mjs)";', monitor.read_text())
+    if len(sender_import) != 1:
+        raise ValueError("Sender import anchor changed")
+    sender = setup / sender_import[0]
+    low_import = re.findall(r'import \{[^\n]*v as sendZaloTextMessage[^\n]*\} from "\./([^/]+\.mjs)";', sender.read_text())
+    if len(low_import) != 1:
+        raise ValueError("Low-level sender import anchor changed")
+    return {"send": sender, "monitor": monitor, "low": setup / low_import[0]}
+
+
 def execute(arguments):
     info = json.loads(runtime(arguments.container, "info").stdout)
     if info["home"] != arguments.member_home or info["manager"] != "supervisord":
@@ -241,18 +359,7 @@ def execute(arguments):
     host_entry = data / str(relative)
     host_entry.resolve().relative_to(data)
     setup = host_entry.parent / ".setup"
-    monitor_files = [path for path in setup.glob("monitor-*.mjs") if "async function deliverZalouserReply(params)" in path.read_text()]
-    if len(monitor_files) != 1:
-        raise ValueError("Native Zalo monitor is ambiguous")
-    monitor = monitor_files[0]
-    sender_import = re.findall(r'import \{ n as sendMessageZalouser \} from "\./(send-[^/]+\.mjs)";', monitor.read_text())
-    if len(sender_import) != 1:
-        raise ValueError("Sender import anchor changed")
-    sender = setup / sender_import[0]
-    low_import = re.findall(r'import \{[^\n]*v as sendZaloTextMessage[^\n]*\} from "\./([^/]+\.mjs)";', sender.read_text())
-    if len(low_import) != 1:
-        raise ValueError("Low-level sender import anchor changed")
-    files = {"send": sender, "monitor": monitor, "low": setup / low_import[0]}
+    files = locate_bundle_files(setup)
     for path in files.values():
         if not path.is_file() or path.resolve().parent != setup.resolve():
             raise ValueError("Bundle path escaped the active setup directory")
@@ -309,8 +416,9 @@ def execute(arguments):
                 print(tests.stdout[-6000:], file=sys.stderr)
                 print(tests.stderr[-1000:], file=sys.stderr)
                 raise RuntimeError("Staged offline acceptance suite failed; active bundles not modified")
-            if not re.search(r"(?:# |ℹ )pass 15\b", tests.stdout):
-                raise RuntimeError("Offline acceptance suite did not run all 15 cases")
+            passed = acceptance_passed(tests.stdout)
+            if passed is None:
+                raise RuntimeError("Offline acceptance suite did not run every case (failures, skips or too few passes)")
         for name, path in files.items():
             if path.read_text() != original[name]:
                 raise RuntimeError("Bundle changed during staging; refusing overwrite")
@@ -338,7 +446,7 @@ def execute(arguments):
         final_info = json.loads(runtime(arguments.container, "info").stdout)
         if final_info["manager"] != "supervisord" or digest((state / "openclaw.json").read_bytes()) != config_hash:
             raise RuntimeError("Gateway ownership or config changed")
-        report.update({"offline_tests_passed": 15, "config_unchanged": True, "after": after, "gateway_pid": final_info["pid"], "restarted": changed})
+        report.update({"offline_tests_passed": passed, "config_unchanged": True, "after": after, "gateway_pid": final_info["pid"], "restarted": changed})
         atomic_write(backup / "result.json", json.dumps(report, indent=2).encode(), 0o600)
         print(json.dumps(report))
     except Exception:

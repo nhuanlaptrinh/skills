@@ -225,7 +225,7 @@ test("active plugin integration uses plain numbered text but leaves media sends 
   assert(structural.includes("https://example.com"));
   assert(!structural.includes("**OCR**"));
   const monitor = readFileSync(deployment.sources.monitor, "utf8");
-  assert(monitor.includes('bodyForAgent: textDeliveryContext ? `${rawBody}\\n\\n${textDeliveryContext}` : rawBody'));
+  assert(monitor.includes('bodyForAgent: textDeliveryContext ? `${rawBody}\\n\\n${textDeliveryContext}` : rawBody') || monitor.includes('bodyForAgent: textDeliveryContext ? `${bodyForAgent}\\n\\n${textDeliveryContext}` : bodyForAgent'));
   const lowLevel = readFileSync(deployment.sources.low, "utf8");
   assert(lowLevel.includes("const LISTENER_WATCHDOG_MAX_GAP_MS = 180e3;"));
   assert(lowLevel.includes('error?.name === "ZcaApiError"'));
