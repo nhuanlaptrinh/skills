@@ -16,7 +16,47 @@ import time
 import uuid
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
-SUPPORTED_VERSION = "2026.9.9"
+MIN_VERSION = (2026, 9, 9)
+MIN_VERSION_TEXT = "2026.9.9"
+VERSION_PATTERN = re.compile(r"(?<![\d.])(\d{4})\.(\d{1,2})\.(\d{1,2})(?![\d])")
+
+
+def parse_version(text):
+    """Return (year, month, day) from the first YYYY.M.D in text, or None."""
+    match = VERSION_PATTERN.search(text or "")
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
+def check_version(text, label, force=False):
+    """OpenClaw MIN_VERSION_TEXT and newer is accepted; older/unparseable needs force."""
+    version = parse_version(text)
+    if version is None:
+        if force:
+            return None
+        raise ValueError(f"Cannot parse {label} version (need YYYY.M.D); use --force to override")
+    if version < MIN_VERSION and not force:
+        raise ValueError(f"{label} {'.'.join(map(str, version))} is older than {MIN_VERSION_TEXT}; use --force to override")
+    return ".".join(str(part) for part in version)
+
+
+# (source, label, literal-or-regex). Located by code content, tolerant of indentation.
+ANCHORS = [
+    ("send", "send: node:crypto randomUUID import", r'import \{ randomUUID \} from "node:crypto";\n'),
+    ("send", "send: ZALO_TEXT_LIMIT constant", r"const ZALO_TEXT_LIMIT = 2e3;"),
+    ("send", "send: onDeliveryResult/transportOptions destructure", r"[ \t]*const \{ onDeliveryResult, \.\.\.transportOptions \} = options;\n"),
+    ("monitor", "monitor: normalizedTo", r"[ \t]*const normalizedTo = isGroup \? `zalouser:group:\$\{chatId\}` : `zalouser:\$\{chatId\}`;\n"),
+    ("monitor", "monitor: bodyForAgent: rawBody", r"[ \t]*bodyForAgent: rawBody,"),
+    ("low", "low-level: node:crypto randomUUID import", r'import \{ randomUUID \} from "node:crypto";\n'),
+    ("low", "low-level: error + createZalouserSendReceipt", r"[ \t]*error: formatErrorMessage\(error\),\n[ \t]*receipt: createZalouserSendReceipt\(\{\n[ \t]*messageId: textMessageId,"),
+]
+
+
+def missing_anchors(sources):
+    problems = []
+    for name, label, pattern in ANCHORS:
+        if len(re.findall(pattern, sources[name])) != 1:
+            problems.append(label)
+    return problems
 
 
 class WatchdogBusy(RuntimeError):
@@ -69,6 +109,13 @@ def replace_once(source, old, new):
     return source.replace(old, new, 1)
 
 
+def regex_insert_after(source, pattern, addition):
+    matches = list(re.finditer(pattern, source))
+    if len(matches) != 1:
+        raise ValueError("Missing or ambiguous patch anchor")
+    return source[:matches[0].end()] + addition + source[matches[0].end():]
+
+
 def patch_sources(sources, guard_path):
     imports = {
         "send": f'import {{ sendGuardedText }} from {json.dumps(guard_path)};\n',
@@ -83,6 +130,9 @@ def patch_sources(sources, guard_path):
         if any(marker not in sources[name] for name, marker in markers.items()):
             raise ValueError("Unrecognized existing guard implementation")
         return dict(sources)
+    problems = missing_anchors(sources)
+    if problems:
+        raise ValueError("Unsupported Zalo bundle layout (nothing was patched); anchors not found exactly once: " + "; ".join(problems))
     patched = dict(sources)
     patched["send"] = replace_once(patched["send"], 'import { randomUUID } from "node:crypto";\n', 'import { randomUUID } from "node:crypto";\n' + imports["send"])
     helper = '''const ZALO_TEXT_LIMIT = 2e3;
@@ -105,19 +155,19 @@ function preparePlainZalouserText(input) {
 \t\tcreatePartialError: createChannelPartialDeliveryError
 \t});
 '''
-    patched["send"] = replace_once(patched["send"], anchor, anchor + dispatch)
+    patched["send"] = regex_insert_after(patched["send"], r"[ \t]*const \{ onDeliveryResult, \.\.\.transportOptions \} = options;\n", dispatch)
     patched["monitor"] = imports["monitor"] + patched["monitor"]
     anchor = '\tconst normalizedTo = isGroup ? `zalouser:group:${chatId}` : `zalouser:${chatId}`;\n'
-    patched["monitor"] = replace_once(patched["monitor"], anchor, anchor + "\tconst textDeliveryContext = getTextDeliveryContext(chatId, { profile: account.profile, isGroup });\n")
-    patched["monitor"] = replace_once(patched["monitor"], "\t\t\tbodyForAgent: rawBody,", "\t\t\tbodyForAgent: textDeliveryContext ? `${rawBody}\\n\\n${textDeliveryContext}` : rawBody,")
+    patched["monitor"] = regex_insert_after(patched["monitor"], r"[ \t]*const normalizedTo = isGroup \? `zalouser:group:\$\{chatId\}` : `zalouser:\$\{chatId\}`;\n", "\tconst textDeliveryContext = getTextDeliveryContext(chatId, { profile: account.profile, isGroup });\n")
+    patched["monitor"] = re.sub(r"bodyForAgent: rawBody,", lambda m: "bodyForAgent: textDeliveryContext ? `${rawBody}\\n\\n${textDeliveryContext}` : rawBody,", patched["monitor"], count=1)
     patched["low"] = replace_once(patched["low"], 'import { randomUUID } from "node:crypto";\n', 'import { randomUUID } from "node:crypto";\n' + imports["low"])
-    anchor = "\t\t\terror: formatErrorMessage(error),\n\t\t\treceipt: createZalouserSendReceipt({\n\t\t\t\tmessageId: textMessageId,"
-    replacement = '''\t\t\terror: formatErrorMessage(error),
-\t\t\terrorCode: numericErrorCode(error?.code),
-\t\t\terrorKind: error?.name === "ZcaApiError" && numericErrorCode(error?.code) !== null && numericErrorCode(error?.code) !== 0 ? "api_rejected" : "unknown",
-\t\t\treceipt: createZalouserSendReceipt({
-\t\t\t\tmessageId: textMessageId,'''
-    patched["low"] = replace_once(patched["low"], anchor, replacement)
+    low_pattern = r"([ \t]*)error: formatErrorMessage\(error\),\n([ \t]*)receipt: createZalouserSendReceipt\(\{\n([ \t]*)messageId: textMessageId,"
+    def low_replacement(m):
+        i, r = m.group(1), m.group(2)
+        return (f"{i}error: formatErrorMessage(error),\n{i}errorCode: numericErrorCode(error?.code),\n"
+                f'{i}errorKind: error?.name === "ZcaApiError" && numericErrorCode(error?.code) !== null && numericErrorCode(error?.code) !== 0 ? "api_rejected" : "unknown",\n'
+                f"{r}receipt: createZalouserSendReceipt({{\n{m.group(3)}messageId: textMessageId,")
+    patched["low"] = re.sub(low_pattern, low_replacement, patched["low"], count=1)
     old_gap = "const LISTENER_WATCHDOG_MAX_GAP_MS = 35e3;"
     new_gap = "const LISTENER_WATCHDOG_MAX_GAP_MS = 180e3;"
     if old_gap in patched["low"]:
@@ -176,8 +226,12 @@ def execute(arguments):
     config_hash = digest((state / "openclaw.json").read_bytes())
     version = runtime(arguments.container, ["--version"]).stdout
     inspection = runtime(arguments.container, ["plugins", "inspect", "zalouser"]).stdout
-    if f"OpenClaw {SUPPORTED_VERSION}" not in version or f"Version: {SUPPORTED_VERSION}" not in inspection or "Status: enabled" not in inspection:
-        raise ValueError("Only enabled official core/plugin 2026.9.9 is reviewed")
+    core_version = check_version(version, "OpenClaw core", getattr(arguments, "force", False))
+    plugin_line = re.search(r"^Version:\s*(.*)$", inspection, re.MULTILINE)
+    plugin_version = check_version(plugin_line.group(1) if plugin_line else "", "zalouser plugin", getattr(arguments, "force", False))
+    if "Status: enabled" not in inspection:
+        raise ValueError("zalouser plugin is not enabled")
+    detected_version = core_version or plugin_version or "unknown"
     source = re.findall(r"^Source: (.*?/dist/index\.js)$", inspection, re.MULTILINE)
     if len(source) != 1:
         raise ValueError("Active Zalo source is ambiguous")
@@ -215,9 +269,9 @@ def execute(arguments):
     if (tool_host / "guard.mjs").exists() and (tool_host / "guard.mjs").read_bytes() != helper:
         raise ValueError("Different existing delivery guard payload; review before overwriting")
     changed = any(original[name] != patched[name] for name in files) or not (tool_host / "guard.mjs").exists()
-    manifest = {"schema": 1, "version": SUPPORTED_VERSION, "pluginSetup": str(PurePosixPath(entry).parent / ".setup"), "coreDist": info["coreDist"], "files": {name: path.name for name, path in files.items()},
+    manifest = {"schema": 1, "version": detected_version, "pluginVersion": plugin_version, "pluginSetup": str(PurePosixPath(entry).parent / ".setup"), "coreDist": info["coreDist"], "files": {name: path.name for name, path in files.items()},
                 "sources": {name: str(PurePosixPath(entry).parent / ".setup" / path.name) for name, path in files.items()}, "guardHash": digest(helper), "bundleHashes": {name: digest(patched[name].encode()) for name in files}}
-    report = {"member": arguments.member_label, "container": arguments.container, "mode": "apply" if arguments.apply else "dry-run", "code_change": changed, "version": SUPPORTED_VERSION, "baseline": baseline, "preexisting_doctor_diagnostic": doctor.returncode != 0}
+    report = {"member": arguments.member_label, "container": arguments.container, "mode": "apply" if arguments.apply else "dry-run", "code_change": changed, "version": detected_version, "plugin_version": plugin_version, "min_supported": MIN_VERSION_TEXT, "baseline": baseline, "preexisting_doctor_diagnostic": doctor.returncode != 0}
     if not arguments.apply:
         print(json.dumps(report))
         return
@@ -310,6 +364,7 @@ def main():
     parser.add_argument("--member-home", required=True)
     parser.add_argument("--member-label", required=True)
     parser.add_argument("--lock-wait-seconds", type=int, default=180)
+    parser.add_argument("--force", action="store_true", help="allow OpenClaw/plugin older than 2026.9.9 or unparseable version (anchors are still required)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true")
     mode.add_argument("--dry-run", action="store_true")

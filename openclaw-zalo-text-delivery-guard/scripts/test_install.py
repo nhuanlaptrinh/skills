@@ -1,5 +1,9 @@
 import importlib.util
 from pathlib import Path
+import io
+import shutil
+import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -104,6 +108,77 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), b"synthetic-data")
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             self.assertEqual(len(list(Path(directory).iterdir())), 1)
+
+
+FIXTURES = Path(__file__).with_name("fixtures")
+GUARD = "/root/.openclaw/tools/zalo-text-delivery-guard/guard.mjs"
+
+
+def real_bundle(version):
+    result = {}
+    with tarfile.open(FIXTURES / f"zalouser-{version}.tar.gz") as archive:
+        for name in ("send", "monitor", "low"):
+            result[name] = archive.extractfile(f"{name}.mjs").read().decode()
+    return result
+
+
+class VersionGateTests(unittest.TestCase):
+    def test_parse(self):
+        self.assertEqual(installer.parse_version("OpenClaw 2026.10.6 (fe06181)"), (2026, 10, 6))
+        self.assertEqual(installer.parse_version("Version: 2026.12.1-beta.2"), (2026, 12, 1))
+        self.assertIsNone(installer.parse_version("OpenClaw unknown"))
+
+    def test_floor_and_newer_accepted(self):
+        for text in ["OpenClaw 2026.9.9", "OpenClaw 2026.9.10", "OpenClaw 2026.10.6 (x)", "OpenClaw 2026.11.13", "OpenClaw 2026.12.1", "OpenClaw 2027.1.2"]:
+            self.assertIsNotNone(installer.check_version(text, "core"), text)
+
+    def test_older_or_unparseable_refused_unless_force(self):
+        for text in ["OpenClaw 2026.9.8", "OpenClaw 2026.8.30", "OpenClaw 2025.12.1", "garbage", ""]:
+            with self.assertRaises(ValueError):
+                installer.check_version(text, "core")
+            installer.check_version(text, "core", force=True)
+
+
+class RealBundleTests(unittest.TestCase):
+    def test_reviewed_bundles_patch_idempotently_and_parse(self):
+        node = shutil.which("node")
+        for version in ["2026.9.9", "2026.10.6"]:
+            original = real_bundle(version)
+            self.assertEqual(installer.missing_anchors(original), [], version)
+            patched = installer.patch_sources(original, GUARD)
+            self.assertEqual(installer.patch_sources(patched, GUARD), patched, version)
+            self.assertIn("sendGuardedText", patched["send"])
+            self.assertIn("getTextDeliveryContext(chatId", patched["monitor"])
+            self.assertIn("numericErrorCode(error?.code)", patched["low"])
+            self.assertIn("LISTENER_WATCHDOG_MAX_GAP_MS = 180e3", patched["low"])
+            if node:
+                with tempfile.TemporaryDirectory() as directory:
+                    for name, text in patched.items():
+                        target = Path(directory) / (name + ".mjs")
+                        target.write_text(text)
+                        self.assertEqual(subprocess.run([node, "--check", str(target)], capture_output=True).returncode, 0, (version, name))
+
+    def test_changed_layout_2026_11_13_refused_cleanly_without_partial_patch(self):
+        original = real_bundle("2026.11.13")
+        missing = installer.missing_anchors(original)
+        self.assertTrue(missing)
+        snapshot = dict(original)
+        with self.assertRaises(ValueError) as caught:
+            installer.patch_sources(original, GUARD)
+        self.assertIn("nothing was patched", str(caught.exception))
+        self.assertEqual(original, snapshot)
+
+    def test_indentation_tolerant_anchor_detection(self):
+        original = real_bundle("2026.10.6")
+        reindented = {name: text.replace("\t", "    ") for name, text in original.items()}
+        self.assertEqual(installer.missing_anchors(reindented), [])
+        installer.patch_sources(reindented, GUARD)
+
+    def test_each_missing_anchor_is_reported(self):
+        original = real_bundle("2026.10.6")
+        broken = dict(original)
+        broken["monitor"] = broken["monitor"].replace("bodyForAgent: rawBody,", "bodyForAgent: other,")
+        self.assertEqual(installer.missing_anchors(broken), ["monitor: bodyForAgent: rawBody"])
 
 
 if __name__ == "__main__":
