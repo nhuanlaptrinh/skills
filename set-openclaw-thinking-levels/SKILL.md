@@ -20,7 +20,7 @@ Cấu hình model reasoning để OpenClaw dùng được:
 off, minimal, low, medium, high, xhigh
 ```
 
-Với backend không nhận `minimal`, ánh xạ `minimal -> low`. Không tự bật `max` hoặc `ultra`: custom provider của OpenClaw 2026.7.1 chỉ quảng bá extra effort `xhigh`, và backend/model có thể từ chối hai mức này.
+Với backend không nhận `minimal`, ánh xạ `minimal -> low`. Không tự bật `max` hoặc `ultra`: custom provider của OpenClaw (>= 2026.10.6, kế thừa từ 2026.7.1+) chỉ quảng bá extra effort `xhigh`, và backend/model có thể từ chối hai mức này.
 
 ## Quy trình bắt buộc
 

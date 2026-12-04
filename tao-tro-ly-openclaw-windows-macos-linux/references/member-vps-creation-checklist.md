@@ -22,13 +22,13 @@
 - [ ] Không lộ secret
 
 ## OpenClaw root và skills
-- [ ] OpenClaw pin `2026.10.6` đã cài bằng root trong container
-- [ ] Node.js trong container thỏa `>=24.22.1 <25` (hoặc `>=26.12.1`)
+- [ ] OpenClaw bản stable từ `2026.10.6` trở lên (`>= 2026.10.6`) đã cài bằng root trong container
+- [ ] Node.js trong container thỏa `engines.node` của bản đích (ưu tiên `>=24.22.1 <25` hoặc `>=26.12.1`)
 - [ ] `HOME=/root`, OpenClaw root `/root/.openclaw`, workspace `/root/.openclaw/workspace`
 - [ ] Không dùng `--skip-skills`
 - [ ] Toàn bộ folder có `SKILL.md` từ root nguồn đã nằm trực tiếp trong `/root/.openclaw/workspace/skills`
 - [ ] Có `unify-openclaw-bot-workspace` và `set-openclaw-agent-full-exec` ở cả `/root/.agents/skills` host và workspace member
-- [ ] Không còn `.git`, `__pycache__`, `.pyc` hoặc `node_modules` trong các skill đích
+- [ ] Không còn `.git`, `__pycache__`, `.pyc`, `venv` hoặc `node_modules` trong các skill đích
 - [ ] `sync_all_skills_to_root.py --check` đạt
 - [ ] `sync-openclaw-owner-training` có trong workspace và managed block có trong `AGENTS.md`
 - [ ] `openclaw skills check` đạt trước khi start Gateway
@@ -78,7 +78,7 @@
 - [ ] Mode `targets`
 - [ ] Agent filter có `main`
 - [ ] Target Telegram owner đã xác minh qua đúng account member
-- [ ] `skills.workshop.approvalPolicy` là `pending`, không phải `auto`
+- [ ] Không ghi lại khóa retired `skills.workshop.approvalPolicy` (đã gỡ khỏi schema từ OpenClaw `2026.10.6+`)
 - [ ] Owner/approver đã xác minh nhận và xử lý được approval plugin/Skill Workshop
 - [ ] Chỉ hướng dẫn Allow once hoặc `/approve <id> allow-once` cho approval còn tồn tại; không nói Exec Full cần duyệt
 - [ ] Không dùng proposal ID thay approval ID
@@ -113,7 +113,7 @@
 - [ ] Tạo session `agent:main:telegram:group:<GROUP_ID>` và có outbound hoặc user xác nhận phản hồi
 
 ## Runtime
-- [ ] `openclaw --version` đúng `2026.10.6`
+- [ ] `openclaw --version` đạt `>= 2026.10.6`
 - [ ] `ensure_default_telegram_owner.py --check` đạt sau khi Telegram account tồn tại và trước Full Exec
 - [ ] Member sạch đã chạy unify normalize-only dry-run/apply/check; member legacy đã chạy merge với đúng source agent
 - [ ] `unify-openclaw-bot-workspace --check` đạt trước Full Exec: một account, một `main`, một workspace, một agent state

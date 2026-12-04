@@ -114,6 +114,10 @@ class EnsureOwnerTests(unittest.TestCase):
             config = json.loads((root / "openclaw.json").read_text(encoding="utf-8"))
             self.assertNotIn("ownerDisplay", config["commands"])
             self.assertNotIn("ownerDisplaySecret", config["commands"])
+            self.assertNotIn(
+                "approvalPolicy",
+                config.get("skills", {}).get("workshop", {}),
+            )
             check = self.run_helper(root, "--check")
             self.assertEqual(check.returncode, 0, check.stderr)
             self.assertIn("status=compliant", check.stdout)

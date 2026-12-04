@@ -1,6 +1,6 @@
 ---
 name: cai-dat-messenger-fanpage
-description: Thiết lập, nhân bản, kiểm tra hoặc sửa bot tự động trả lời Facebook Messenger Fanpage trên VPS dựa trên kiến trúc FastAPI, SQLite, OpenClaw, systemd, Nginx và dispatcher của `/root/Automation/facebook/01_Mess_Fanpage/01_mes_op_oplw`. Use when Codex/OpenClaw cần tạo bot cho Fanpage mới, nối Meta webhook, tạo agent AI riêng, cấu hình auto-pause khi nhân viên tiếp quản, lưu lịch sử hội thoại, triển khai service hoặc chuẩn hóa một project Messenger tương tự OPLW/ANCL/ANVI.
+description: "Thiết lập, vận hành, kiểm tra, tạm dừng/mở lại hoặc sửa bot tự động trả lời Facebook Messenger Fanpage trên VPS (/root/Automation/facebook/01_Mess_Fanpage), gồm ANVI (8811), OPLW (8812 - đang tạm dừng theo lệnh chủ VPS), ANCL (8813) và các Fanpage khóa học mới."
 ---
 
 # Cài Đặt Messenger Fanpage
@@ -341,3 +341,9 @@ Rollback theo backup tương ứng:
 
 Không xóa project hoặc database để rollback.
 
+
+
+## Vận hành cụ thể từng Fanpage ANVI / ANCL / OPLW
+
+- Xem chi tiết cổng local (`8811` ANVI, `8812` OPLW, `8813` ANCL), health check, OpenClaw agent và trạng thái tạm dừng của `01_mes_op_oplw.service` tại `references/anvi-ancl-oplw-operations.md`.
+- **Lưu ý quan trọng OPLW**: `01_mes_op_oplw.service` đang dừng/disabled theo yêu cầu chủ VPS ngày `2026-10-20`; không tự bật lại nếu chưa có lệnh rõ ràng.

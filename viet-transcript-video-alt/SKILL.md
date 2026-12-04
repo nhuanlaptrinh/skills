@@ -1,6 +1,6 @@
 ---
 name: viet-transcript-video-alt
-description: Write Vietnamese short-form video transcripts in Anh Lap Trinh / ALT style from raw notes, posts, ideas, course offers, or product benefits. Use when Codex needs to create, shorten, rewrite, or polish a 20-60 second social video script/transcript for Anh Lap Trinh content, especially for AI, automation, OpenClaw, Python, course marketing, tutorial hooks, HeyGen avatar intros, HyperFrames reels, or Vietnamese spoken scripts.
+description: "Viết hoặc biên tập transcript video ngắn tiếng Việt (20-60s) chuẩn Anh Lập Trình / NewsTrendIT: kịch bản chia sẻ AI/automation/khóa học, công thức mở đầu 3s lợi ích + hướng dẫn sơ lược (cột L sang cột R Google Sheet), và lọc tin công nghệ thực chiến 30-35s."
 ---
 
 # Viet Transcript Video ALT
@@ -72,3 +72,9 @@ Do not add production notes, scene direction, captions, hashtags, or title optio
 ## References
 
 Read `references/openclaw-multichannel-manager.md` when the source content is about managers drowning in Zalo, Viber, Outlook, email, urgent reports, or an OpenClaw multi-channel assistant.
+
+
+## Chế độ chuyên biệt theo nguồn đầu vào
+
+1. **Kịch bản Lợi ích + Hướng dẫn (40–60s, cột L -> cột R Google Sheet)**: Mở đầu 3 giây bằng đúng 1 lợi ích đơn giản, nối sang bối cảnh công cụ và 2–4 bước áp dụng thực tế. Xem chi tiết tại `references/transcript-loi-ich-huong-dan.md`.
+2. **NewsTrendIT (30–35s, 80–100 từ từ tin công nghệ)**: Chỉ lọc tin có lợi ích sát sườn dùng được ngay; xuất thuần lời đọc không tiêu đề/nhãn phần. Xem quy tắc tại `references/newstrendit-creator.md` và prompt mẫu tại `templates/newstrendit_prompt_template.txt`.

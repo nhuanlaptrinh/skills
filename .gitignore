@@ -15,3 +15,7 @@ venv/
 *.safetensors
 rvc-metal-rock-voice-changer/assets/
 auth.json
+.trash/
+*.bak
+*.bak.*
+*.bak-*

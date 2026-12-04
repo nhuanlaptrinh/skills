@@ -40,14 +40,14 @@ normalize_model() {
   case "$requested" in
     gpt-5.4|GPT-5.4) printf '%s' 'gpt-5.4'; return ;;
     gpt-5.5|GPT-5.5) printf '%s' 'gpt-5.5'; return ;;
-    GPT-5.6|gpt-5.6) printf '%s' 'GPT-5.6'; return ;;
+    gpt-6.2-sol|gpt-6.2-sol) printf '%s' 'gpt-6.2-sol'; return ;;
   esac
 
   normalized=$(printf '%s' "$requested" | tr '[:upper:]_' '[:lower:] ' | sed -E 's/[[:space:]]+/-/g; s/-+/-/g; s/^-|-$//g')
   case "$normalized" in
-    gpt-5.6-sol) printf '%s' 'GPT-5.6-sol' ;;
-    gpt-5.6-terra) printf '%s' 'GPT-5.6-terra' ;;
-    gpt-5.6-luna) printf '%s' 'GPT-5.6-luna' ;;
+    gpt-6.2-sol) printf '%s' 'gpt-6.2-sol' ;;
+    gpt-6.1-terra) printf '%s' 'GPT-6.1-terra' ;;
+    gpt-6.2-astra) printf '%s' 'gpt-6.2-astra' ;;
     *) [[ "$requested" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && printf '%s' "$requested" || return 1 ;;
   esac
 }
@@ -199,14 +199,25 @@ if [[ $UPDATE_OPENCLAW -eq 1 ]]; then
     | .agents.defaults.model.primary = $ref
     | .agents.defaults.models = ((.agents.defaults.models // {}) + {($ref): {}})
     | if $allAgents == 1 then
-        .agents.list = ((.agents.list // []) | map(
-          if $previous == "" then .
-          elif (.model? | type) == "string" then
-            if .model == $previous then .model = $ref else . end
-          elif (.model? | type) == "object" then
-            if .model.primary == $previous then .model.primary = $ref else . end
-          else . end
-        ))
+        if (.agents.entries? | type) == "object" then
+          .agents.entries |= with_entries(
+            if $previous == "" then .
+            elif (.value.model? | type) == "string" then
+              if .value.model == $previous then .value.model = $ref else . end
+            elif (.value.model? | type) == "object" then
+              if .value.model.primary == $previous then .value.model.primary = $ref else . end
+            else . end
+          )
+        elif (.agents.list? | type) == "array" then
+          .agents.list |= map(
+            if $previous == "" then .
+            elif (.model? | type) == "string" then
+              if .model == $previous then .model = $ref else . end
+            elif (.model? | type) == "object" then
+              if .model.primary == $previous then .model.primary = $ref else . end
+            else . end
+          )
+        else . end
       else . end
   ' "$OPENCLAW_CONFIG" > "$TEMP_FILE"
 

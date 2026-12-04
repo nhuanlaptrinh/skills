@@ -1,9 +1,17 @@
 ---
 name: nang-openclaw-member-6-10
-description: Nâng OpenClaw Docker member VPS lên bản stable 6.10 (2026.10.6), nâng Node khi cần, backup và nghiệm thu Telegram/model; dùng lại quy trình đã chạy trên Minh Vương.
+description: "Nâng cấp OpenClaw Docker member VPS lên bản stable từ 2026.10.6 trở lên (>= 2026.10.6), kiểm tra/nâng Node.js tương thích engines, backup an toàn, nghiệm thu Telegram/Zalo/model và phục hồi lỗi Telegram mất phản hồi sau nâng cấp."
 ---
 
-# Nâng OpenClaw member lên 6.10
+# Nâng OpenClaw member (từ 2026.10.6 trở lên)
+
+## Chính sách phiên bản OpenClaw hiện hành (từ 2026-12-04)
+
+- Mọi lượt cài mới hoặc nâng cấp OpenClaw đều phải dùng bản stable **từ `2026.10.6` trở lên (`>= 2026.10.6`)**; tuyệt đối không cài/hạ xuống bản `< 2026.10.6` và không dùng nhánh beta/rc chưa duyệt.
+- Kiểm tra `npm view "openclaw@$TARGET" version engines --json` trước khi chạy: bản `2026.10.6` yêu cầu Node `>=24.22.1 <25 || >=26.12.1`; các bản `2026.11.x` / `2026.12.x` yêu cầu Node `>=24.16.0 <25 || >=26.1.0` (ưu tiên chuẩn hóa Node `>=24.22.1 <25` để tương thích mọi bản `>= 2026.10.6`).
+- Lưu ý từ `2026.12.1+`: tiến trình Gateway thực tế chạy dưới dạng `node ... openclaw.mjs gateway run` (hoặc `openclaw gateway run`) thay vì tên process cũ `openclaw-gateway`.
+- Nếu bot Telegram ngừng phản hồi, kẹt polling offset, lỗi allowlist, thiếu autorestart Supervisor hoặc dính `SessionRestartRecoveryTombstoneError` trong/sau khi nâng cấp, đọc chi tiết quy trình cứu hộ tại `references/telegram-post-upgrade-recovery.md`.
+
 
 ## Phạm vi và công cụ
 
@@ -113,7 +121,7 @@ Phải có version đúng `2026.10.6`, Node đúng engines, config valid, config
 
 Probe healthy **không phải** kiểm thử nhắn tin hai chiều thật. Chỉ gửi tin khi được yêu cầu riêng; không gọi `getUpdates` song song với poller.
 
-Báo member, bản cũ/mới, Node, backup, Gateway, kênh và giới hạn kiểm thử. Cập nhật note member và `/root/_Second_AI_Brain/06_Nhat_Ky_Thay_Doi.md`. Nếu sửa driver/đường dẫn/quy trình, cập nhật skill này và mục tương ứng trong skill `openclaw-member-upgrade-telegram-recovery`.
+Báo member, bản cũ/mới, Node, backup, Gateway, kênh và giới hạn kiểm thử. Cập nhật note member và `/root/_Second_AI_Brain/06_Nhat_Ky_Thay_Doi.md`. Nếu sửa driver/đường dẫn/quy trình, cập nhật skill này và `references/telegram-post-upgrade-recovery.md`.
 
 ## Rerun và rollback
 

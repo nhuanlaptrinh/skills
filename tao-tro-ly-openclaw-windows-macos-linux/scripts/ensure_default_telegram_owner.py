@@ -344,11 +344,16 @@ def merge_config(config, account_id, agent_ids, owner_ids):
         config, "plugin", account_id, agent_ids, owner_ids, changes
     )
 
-    skills = ensure_object(config, "skills")
-    workshop = ensure_object(skills, "workshop")
-    if workshop.get("approvalPolicy") != "pending":
-        workshop["approvalPolicy"] = "pending"
-        changes.append("set Skill Workshop approvalPolicy=pending")
+    # OpenClaw 2026.10.6+ retired skills.workshop.{approvalPolicy,maxPending};
+    # strip them if present instead of writing retired keys that fail config validate.
+    skills = config.get("skills")
+    if isinstance(skills, dict):
+        workshop = skills.get("workshop")
+        if isinstance(workshop, dict):
+            for retired_key in ("approvalPolicy", "maxPending"):
+                if retired_key in workshop:
+                    del workshop[retired_key]
+                    changes.append(f"remove retired skills.workshop.{retired_key}")
 
     return changes
 

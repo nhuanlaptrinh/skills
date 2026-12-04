@@ -1,6 +1,6 @@
 ---
 name: openclaw-group-full-exec
-description: Grant full exec/process runtime access to every sender in one explicitly named OpenClaw Telegram group, with backup, validation, reload, and rollback guidance. Use only when the user explicitly requests group-wide command execution for a specific group ID.
+description: "Cấp full exec/process cho mọi sender trong một Telegram group OpenClaw được chỉ định rõ (kèm tùy chọn bật tự động duyệt không hỏi ask=off cho runtime member/host trên OpenClaw >= 2026.10.6), có dry-run, backup, validate, reload và rollback."
 ---
 
 # OpenClaw Group Full Exec
@@ -72,3 +72,8 @@ Remove only a group-local `deny` entry for `exec` or `process`; preserve every o
 The default account is `workspace_videofactory`, but always pass it explicitly when operating production configuration. Use `--scope global` only when the group is intentionally configured under `.channels.telegram.groups` rather than an account-specific group map.
 
 Do not send a Telegram test message automatically. After reload, ask the user to retry the task in the target group. If the bot still reports missing tools, inspect routing and the active session before changing broader policy.
+
+
+## Triển khai trọn bộ Group Full Exec + Auto Approval
+
+- Xem kịch bản đầy đủ cho cả member Docker, legacy home và host tại `references/group-full-auto-approval.md`.

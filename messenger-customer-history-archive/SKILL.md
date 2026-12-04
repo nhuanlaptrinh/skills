@@ -1,6 +1,6 @@
 ---
 name: messenger-customer-history-archive
-description: Add, verify, repair, or operate automatic Markdown archiving of complete Facebook Messenger text conversations for Fanpage bots under /root/Automation/facebook/01_Mess_Fanpage, including ANVI, ANCL, and OPLW histories stored in Second Brain. Use when customer messages, bot replies, and staff replies must be saved together without Telegram or real Facebook PSIDs.
+description: "Vận hành, kiểm tra hoặc sửa lưu trữ tự động lịch sử hội thoại Facebook Messenger dạng Markdown (ANVI, ANCL, OPLW trong Second Brain) và báo cáo Telegram hằng ngày lúc 13:00/13:10/13:20 giờ Việt Nam."
 ---
 
 # Messenger Customer History Archive
@@ -66,3 +66,8 @@ Use port `8811` for ANVI, `8812` for OPLW, and `8813` for ANCL.
 - Confirm new real customer messages create or append the correct daily file.
 - Confirm Markdown contains no access token, API key, cookie, password, `.env` content, or real PSID.
 - Update `/root/_Second_AI_Brain/06_Nhat_Ky_Thay_Doi.md` after production changes.
+
+
+## Báo cáo Telegram hằng ngày (13:00 ANVI, 13:10 ANCL, 13:20 OPLW)
+
+- Khi cần chạy, kiểm tra, sửa lỗi hoặc đổi lịch gửi file lịch sử hội thoại trong ngày qua Telegram (giờ `Asia/Ho_Chi_Minh`), đọc chi tiết tại `references/daily-telegram-report.md`.

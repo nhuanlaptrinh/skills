@@ -1,5 +1,5 @@
 ---
-name: Delegate VPS work to Codex CLI
+name: delegate-vps-work-to-codex-cli
 description: >-
   Use when the user asks for server work prefixed with "codex:" (or asks to use
   Codex on a VPS) so the heavy reading/editing runs in the server's own Codex

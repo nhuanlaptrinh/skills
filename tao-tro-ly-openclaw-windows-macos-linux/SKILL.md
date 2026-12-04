@@ -18,7 +18,7 @@ description: Cài đặt, tạo, cấu hình, vận hành hoặc sửa trợ lý
 
 ## Chính sách root bắt buộc
 
-- Không được báo hoàn tất nếu chưa cài `openclaw@2026.10.6`, chưa tạo OpenClaw root hoặc chưa đồng bộ đủ skill.
+- Không được báo hoàn tất nếu chưa cài bản stable OpenClaw từ `2026.10.6` trở lên (`>= 2026.10.6`), chưa tạo OpenClaw root hoặc chưa đồng bộ đủ skill.
 - Linux/VPS/container member bắt buộc chạy OpenClaw bằng `root`, `HOME=/root`, OpenClaw root `/root/.openclaw` và workspace `/root/.openclaw/workspace`.
 - Với member legacy đã có HOME/OpenClaw root khác và đã được xác minh bằng `docker inspect` cùng project note, giữ đúng đường dẫn persistent hiện hữu; không tự di chuyển về `/root` trong quy trình Zalo onboarding.
 - `/root/.openclaw` trong container phải là thư mục thật nằm trên volume persistent riêng của member; không dùng symlink sang home khác.
@@ -69,8 +69,8 @@ Việc áp dụng này chỉ lưu skill dưới `workspace/skills` và policy tr
 
 ### Mặc định chung
 
-- Luôn cài cố định `openclaw@2026.10.6` (cập nhật ngày 2026-10-24); không dùng `latest` và không tự đổi version. Sau khi cài phải xác nhận `openclaw --version` trả đúng `2026.10.6`.
-- Node.js phải thỏa `>=24.22.1 <25` (hoặc `>=26.12.1`); với Debian/Ubuntu ưu tiên NodeSource `24.x` thay vì gói Node cũ của distro. Kiểm tra chỉ đọc bằng `npm view openclaw@2026.10.6 version engines --json`; nếu Node hiện có không đạt thì nâng Node trước khi cài, không bỏ qua engines.
+- Cài đặt OpenClaw bản stable từ `2026.10.6` trở lên (`OPENCLAW_VERSION="${OPENCLAW_VERSION:-2026.10.6}"`, hoặc bản stable mới hơn được duyệt như `2026.11.2`, `2026.12.2`); tuyệt đối không cài bản `< 2026.10.6` và không dùng nhánh beta/rc. Sau khi cài phải xác nhận `openclaw --version` đạt `>= 2026.10.6`.
+- Node.js phải thỏa `engines.node` của bản đích (`2026.10.6` yêu cầu `>=24.22.1 <25 || >=26.12.1`; `2026.11.2+` yêu cầu `>=24.16.0 <25 || >=26.1.0`; ưu tiên Node `>=24.22.1 <25` để tương thích mọi bản `>= 2026.10.6`); với Debian/Ubuntu ưu tiên NodeSource `24.x` thay vì gói Node cũ của distro. Kiểm tra chỉ đọc bằng `npm view "openclaw@${OPENCLAW_VERSION}" version engines --json`; nếu Node hiện có không đạt thì nâng Node trước khi cài, không bỏ qua engines.
 - Cài Node.js LTS, npm, Python 3 và pip trước khi cài OpenClaw.
 - Bắt buộc chạy bằng quyền root/Administrator và chuẩn bị đầy đủ root nguồn skill trước khi onboarding.
 - Dashboard local mặc định: `http://127.0.0.1:18789/`.
@@ -89,7 +89,8 @@ winget install --id Python.Python.3.12 --exact --accept-package-agreements --acc
 python -m ensurepip --upgrade
 python -m pip install --upgrade pip
 node --version
-npm install --engine-strict -g openclaw@2026.10.6
+$OpenClawVersion = if ($env:OPENCLAW_VERSION) { $env:OPENCLAW_VERSION } else { "2026.10.6" }
+npm install --engine-strict -g "openclaw@$OpenClawVersion"
 $SkillDir = (Get-Location).Path
 $OpenClawRoot = Join-Path $env:USERPROFILE ".openclaw"
 $Workspace = Join-Path $OpenClawRoot "workspace"
@@ -117,7 +118,8 @@ python3 -m ensurepip --upgrade || true
 python3 -m pip install --upgrade pip --break-system-packages || python3 -m pip install --upgrade pip
 node --version
 SKILL_DIR="$(pwd -P)"
-sudo -H npm install --engine-strict -g openclaw@2026.10.6
+OPENCLAW_VERSION="${OPENCLAW_VERSION:-2026.10.6}"
+sudo -H npm install --engine-strict -g "openclaw@${OPENCLAW_VERSION}"
 sudo -H env HOME=/var/root openclaw onboard --non-interactive --accept-risk --mode local --auth-choice skip --skip-channels --skip-search --install-daemon --skip-health --workspace /var/root/.openclaw/workspace --gateway-bind loopback --gateway-auth token --gateway-port 18789 --gateway-token chatbot
 sudo -H python3 "$SKILL_DIR/scripts/sync_all_skills_to_root.py" --openclaw-root /var/root/.openclaw
 sudo -H python3 "$SKILL_DIR/scripts/sync_all_skills_to_root.py" --openclaw-root /var/root/.openclaw --check
@@ -144,7 +146,8 @@ apt-get install -y curl ca-certificates python3 python3-pip python3-venv
 curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
 apt-get install -y nodejs
 node --version
-npm install --engine-strict -g openclaw@2026.10.6
+OPENCLAW_VERSION="${OPENCLAW_VERSION:-2026.10.6}"
+npm install --engine-strict -g "openclaw@${OPENCLAW_VERSION}"
 openclaw onboard --non-interactive --accept-risk --mode local --auth-choice skip --skip-channels --skip-search --install-daemon --skip-health --workspace /root/.openclaw/workspace --gateway-bind loopback --gateway-auth token --gateway-port 18789 --gateway-token chatbot
 python3 "$SKILL_DIR/scripts/sync_all_skills_to_root.py" --openclaw-root /root/.openclaw
 python3 "$SKILL_DIR/scripts/sync_all_skills_to_root.py" --openclaw-root /root/.openclaw --check
@@ -209,7 +212,7 @@ Trên VPS hiện tại, `/root/Apps/member_vps/docker-users/manage-user.sh` ch�
 - Workflow đổi tên hoặc copy có chọn lọc từ member cũ: `references/member-vps-rename-copy-workflow.md`
 - Skill chuẩn hóa một bot/một main workspace: `/root/.agents/skills/unify-openclaw-bot-workspace`
 - Skill bật Full Exec cho `main`: `/root/.agents/skills/set-openclaw-agent-full-exec`
-- Shared fallback proxy: thực hiện trực tiếp tại mục **Shared Fallback Proxy**.
+- Shared fallback proxy, Second AI Brain & chuẩn bàn giao Codex: thực hiện trực tiếp theo các mục bên dưới và chi tiết tại `references/member-vps-proxy-brain-handoff.md`.
 - Second AI Brain: thực hiện trực tiếp tại mục **Second AI Brain Cho Member VPS Mới**.
 - Chuẩn bị/kiểm tra API Token Codex: thực hiện trực tiếp tại mục **Chuẩn bị Token Codex trước member VPS**.
 - Đăng nhập Zalo Personal: thực hiện trực tiếp tại mục **Đăng nhập Zalo Personal/Zalo User**.
@@ -245,8 +248,8 @@ Khi task dùng skill này để tạo **trợ lý OpenClaw**, container nền ch
 4. Cấu hình Telegram/Zalo/provider/document tools theo phạm vi đầu vào; chạy owner setup, áp dụng/check `cap-quyen-telegram-admin-openclaw`, unify về `main` (legacy nhiều route phải unify trước rồi áp dụng lại owner), rồi bật Full Exec cho `main` theo đúng thứ tự trước khi bàn giao.
 5. Chỉ start Gateway sau các file check; sau khi Gateway lên, chạy lại Full Exec runtime check và channel probe.
 6. Nếu người dùng thực sự chỉ cần một container Linux không có OpenClaw, task đó không thuộc skill tạo trợ lý này; chuyển sang workflow quản lý container/VPS riêng và không báo đã tạo trợ lý.
-- OpenClaw phải luôn cài cố định `openclaw@2026.10.6`; không dùng npm dist-tag `latest`, không nhận override version từ môi trường và không tự nâng cấp.
-- Trước khi cài, đọc `engines.node` bằng `npm view openclaw@2026.10.6 engines --json`; version này yêu cầu Node `>=24.22.1 <25 || >=26.12.1`.
+- OpenClaw phải cài bản stable từ `2026.10.6` trở lên (`OPENCLAW_VERSION="${OPENCLAW_VERSION:-2026.10.6}"` hoặc bản stable `>= 2026.10.6` được chỉ định); không dùng dist-tag `latest` trôi nổi hoặc bản `< 2026.10.6`.
+- Trước khi cài, đọc `engines.node` bằng `npm view "openclaw@${OPENCLAW_VERSION}" engines --json`; ưu tiên Node `>=24.22.1 <25 || >=26.12.1` để tương thích mọi bản từ `2026.10.6` trở lên.
 - Mọi member mới phải có `python3`, `python3-full`, `python3-venv`, `python3-pip`.
 - Mọi member mới phải có Poppler (`pdfinfo`, `pdftotext`), `file`, `unzip`, `zip`.
 - Mọi member mới phải có document venv tại `/root/.openclaw/tools/document-venv` với OpenPyXL, PyPDF, pdfplumber, PyMuPDF, Pillow, XlsxWriter và pandas.
@@ -269,7 +272,7 @@ Khi task dùng skill này để tạo **trợ lý OpenClaw**, container nền ch
 - Bắt buộc bật native `channels.telegram.execApprovals` ở global và account scope với `enabled: "auto"`, `target: "dm"`, `approvers` là owner Telegram đã xác minh; bật Telegram inline buttons cho DM.
 - `scripts/ensure_default_telegram_owner.py` chạy trước để merge owner/approval an toàn; trạng thái bàn giao cuối cùng của agent `main` phải được `set-openclaw-agent-full-exec` đặt thành `tools.exec.host = "gateway"`, `tools.exec.mode = "full"`, `tools.exec.strictInlineEval = false` và policy `security: "full"`, `ask: "off"`, `askFallback: "full"`, `autoAllowSkills: true`.
 - Bắt buộc bật cả `approvals.exec` và `approvals.plugin` với mode `targets`, agent filter có `main`, target Telegram owner đã xác minh qua đúng `accountId` member. Hai lớp này độc lập, không được chỉ bật plugin approval rồi coi exec approval đã có.
-- Bắt buộc giữ `skills.workshop.approvalPolicy = "pending"`; approval của hành động apply/reject/quarantine do agent phải được chuyển tới owner/approver đã xác minh qua plugin approval target. Không đặt `auto` để bỏ qua duyệt.
+- Từ OpenClaw `2026.10.6+`, khóa legacy `skills.workshop.approvalPolicy` và `maxPending` đã bị gỡ khỏi schema (không ghi lại khóa này để tránh lỗi `openclaw config validate`); quyền duyệt plugin/exec chuyển về owner/approver đã xác minh qua `approvals.exec` và `approvals.plugin`.
 - Full Exec không tạo approval prompt cho lệnh Exec của `main`; không mô tả nút **Allow once** như một bước bắt buộc sau khi Full Exec đã bật.
 - Mỗi Telegram account chỉ có đúng một account-level binding tới agent `main`, không có `match.peer`. Group ID được giới hạn bằng `channels.telegram.groups` và account `groups`, không tạo binding riêng cho từng group.
 - Sau khi owner/binding đã ổn định, chạy `unify-openclaw-bot-workspace --check`; nếu có `owner-admin` hoặc workspace legacy thì gộp khi Gateway đã dừng. Chạy `set-openclaw-agent-full-exec` cuối cùng và yêu cầu `--check` đạt trước bàn giao.
@@ -561,7 +564,8 @@ docker exec -e HOME=/root user-<ten_user> sh -lc '
   command -v node
   command -v npm
   command -v python3
-  npm install --engine-strict -g openclaw@2026.10.6
+  OPENCLAW_VERSION="${OPENCLAW_VERSION:-2026.10.6}"
+  npm install --engine-strict -g "openclaw@${OPENCLAW_VERSION}"
   openclaw --version
 '
 
@@ -722,7 +726,7 @@ Sau `--apply`, hạn chế quyền config và approval snapshot runtime về own
 
 Rerun/repair: chạy lại dry-run rồi `--apply`; script idempotent sẽ chỉ bổ sung phần thiếu. Vì script owner đặt policy guarded trung gian, mọi lần apply/repair owner phải chạy lại `set-openclaw-agent-full-exec` cho `main` sau cùng. Rollback: dừng Gateway, lấy đúng cặp backup config và approval backend cùng timestamp, kiểm tra không chứa cấu hình mới cần giữ, rồi restore theo metadata backend và validate trước khi restart.
 
-Không dùng key `allowlist` trong OpenClaw config vì key đúng cho người gửi Telegram là `allowFrom`. Giữ `skills.workshop.approvalPolicy = "pending"`; Full Exec chỉ bỏ bước duyệt lệnh Exec của `main`, không tự động duyệt proposal/plugin hoặc mở quyền cho sender đang bị `toolsBySender` deny.
+Không dùng key `allowlist` trong OpenClaw config vì key đúng cho người gửi Telegram là `allowFrom`. Không thêm lại key retired `skills.workshop.approvalPolicy` trên OpenClaw `2026.10.6+`; Full Exec chỉ bỏ bước duyệt lệnh Exec của `main`, không tự động duyệt plugin hoặc mở quyền cho sender đang bị `toolsBySender` deny.
 
 ## Finalize bắt buộc: main workspace và Full Exec
 
@@ -1001,15 +1005,17 @@ chmod 600 "$BACKUP_DIR/openclaw_before.tar.gz"
 
 ### Cài plugin Zalo đúng version
 
-Với OpenClaw pin `2026.10.6`:
+Với OpenClaw bản `${OPENCLAW_VERSION}` (`>= 2026.10.6`), pin plugin khớp đúng version core đang chạy:
 
 ```bash
-docker exec -e HOME=/root user-<ten_user> \
-  openclaw plugins install --pin '@openclaw/zalouser@2026.10.6'
+docker exec -e HOME=/root -e OPENCLAW_VERSION="${OPENCLAW_VERSION:-2026.10.6}" user-<ten_user> sh -lc '
+  VER="$(openclaw --version | grep -Eo "[0-9]{4}\.[0-9]+\.[0-9]+" | head -n1)"
+  openclaw plugins install --pin "@openclaw/zalouser@${VER}"
+'
 docker exec -e HOME=/root user-<ten_user> openclaw config validate
 ```
 
-Trước khi cài plugin, chạy `npm view @openclaw/zalouser@2026.10.6 peerDependencies --json` và xác nhận core `2026.10.6` đáp ứng peer dependency `openclaw >=2026.10.6`. Không nâng core/plugin của runtime đang chạy chỉ vì cập nhật skill; phải có yêu cầu triển khai riêng.
+Trước khi cài plugin, chạy `npm view "@openclaw/zalouser@${VER}" peerDependencies --json` và xác nhận core đang chạy (`>= 2026.10.6`) đáp ứng peer dependency `openclaw >=2026.10.6`. Không nâng core/plugin của runtime đang chạy chỉ vì cập nhật skill; phải có yêu cầu triển khai riêng.
 
 ### Gửi QR mới trực tiếp vào Telegram allowlist
 

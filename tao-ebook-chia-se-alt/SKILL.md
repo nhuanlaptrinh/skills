@@ -1,6 +1,6 @@
 ---
 name: tao-ebook-chia-se-alt
-description: Tạo ebook chia sẻ cộng đồng theo chuẩn Anh Lập Trình/ALT, gồm nội dung Markdown dễ hiểu cho người mới, logo bo tròn, hình minh họa hoặc mô phỏng màn hình, script xuất PDF và file PDF cuối trong /root/Second_Brain/07_ebook_chia_se. Use when Codex is asked to tạo ebook, viết ebook, xuất PDF ebook, làm tài liệu chia sẻ, hướng dẫn cài đặt/cách dùng công cụ, hoặc tạo ebook ngắn 5-10 trang cho cộng đồng theo giọng Anh Lập Trình.
+description: "Tạo nội dung Markdown và xuất PDF chuyên nghiệp cho ebook chia sẻ, chương sách, giáo trình chuẩn Anh Lập Trình (khổ A4, bìa tối hiện đại, chèn logo đúng tỷ lệ, có hình minh họa/khung bài tập) lưu tại /root/Data/second_brain/Second_Brain/07_ebook_chia_se hoặc đường dẫn chỉ định."
 ---
 
 # Tao Ebook Chia Se ALT
@@ -144,3 +144,8 @@ Trả lời ngắn gọn:
 - Số trang.
 - Đã kiểm tra những gì.
 
+
+
+## Xuất Markdown chương sách / tài liệu dài sang PDF chuyên nghiệp
+
+- Dùng thêm script `scripts/export_ebook_pdf.py` và mẫu bìa `templates/anh_lap_trinh_ebook_cover.md` khi cần chuyển trực tiếp `.md` chương sách/giáo trình dài sang PDF A4 có bìa chuẩn Anh Lập Trình. Xem chi tiết tham số tại `references/xuat-pdf-ebook-sach.md`.

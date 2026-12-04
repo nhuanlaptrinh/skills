@@ -32,7 +32,7 @@ Skill này cung cấp các bộ mẫu giao diện phong phú và cơ chế tự 
 4. **MANDATORY AUTHENTICATION MODAL & GMAIL OTP REGISTRATION SYSTEM**:
    - Header navigation có nút "Đăng Nhập" (gọi `openAuthModal('login')`).
    - Pop-up Glassmorphism Modal `<div id="authModal" class="modal">` hỗ trợ 2 Tab: **Đăng Nhập** & **Tạo Tài Khoản**.
-   - Nhập Email Gmail khi Đăng Ký sẽ gửi mã OTP 6 chữ số xác thực qua Gmail SMTP App Password (`kebanhay2011@gmail.com`).
+   - Nhập Email Gmail khi Đăng Ký sẽ gửi mã OTP 6 chữ số xác thực qua Gmail SMTP App Password (`email_cua_ban@example.com`).
    - Trạng thái đã đăng nhập (User Session State): Hiển thị Avatar & Tên (`Xin chào, Quốc Đạt!`) + Dropdown menu (Thông tin cá nhân, Lịch sử đơn hàng, Đăng xuất).
 
 ---

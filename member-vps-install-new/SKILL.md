@@ -1,6 +1,6 @@
 ---
 name: member-vps-install-new
-description: Provision a new Docker OpenClaw member VPS from a clean template, configure its own Telegram/9Router identity, and verify group readiness without changing existing member VPSs.
+description: "Bung và cấu hình VPS thành viên Docker hoặc VPS chính từ bộ template sạch OpenClaw (>= 2026.10.6), thiết lập nhận diện Telegram/Token Codex riêng, cấp quyền owner/group theo yêu cầu và nghiệm thu không ảnh hưởng các member đang chạy."
 ---
 
 # Member VPS Install New
@@ -138,3 +138,9 @@ validation results, and any remaining BotFather/privacy limitation.
 - Trước cài: chạy `node --test scripts/test_receipt.mjs` và `python3 -B scripts/test_deploy.py` trong skill `telegram-zalo-owner-login` (offline, không tạo QR/gửi tin). Sau cài: `openclaw plugins list --json` và `openclaw plugins inspect <id> --runtime --json` phải thấy `loaded`, tool `telegram_zalo_login_qr` và command `zaloqr`; có config/doctor sạch không đủ chứng minh plugin load.
 - Khi được phép apply runtime, backup từng file `<file>.bak-<timestamp>`, giữ watchdog lock đúng member rồi `openclaw plugins reload <id> --json`; `restartRequired=false` thì KHÔNG restart. Nếu `true` hoặc reload lỗi, dừng và hỏi owner, không tự restart gateway/container/service. Sửa kho skill/template không đồng nghĩa đã reload member; không chạy helper `--apply` có stop/start khi task cấm restart.
 - Probe `zalouser` mỗi **30 phút**, lệch phút giữa member; không tự đổi cron production. Không logout, tạo/gửi QR hay gửi tin Telegram/Zalo trong lượt sửa/kiểm thử offline; live test chỉ khi owner yêu cầu riêng.
+
+
+## Triển khai nhanh từ đường dẫn Template (`docker` hoặc `native`)
+
+- Đảm bảo runtime OpenClaw trong template đạt **`>= 2026.10.6`** (nếu template chứa bản cũ hơn `2026.10.6`, phải nâng lên bản stable `>= 2026.10.6` trước khi bàn giao).
+- Khi người dùng cung cấp `template_path/install.sh` kèm token Telegram, API key Token Codex và `group_id`, xem quy trình tham số nhanh tại `references/template-quick-deploy.md`.

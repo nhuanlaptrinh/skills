@@ -1,6 +1,6 @@
 ---
 name: openclaw-session-token-rotation
-description: Tự động kiểm tra và xoay session OpenClaw theo ngưỡng token an toàn, dùng Gateway RPC chính thức, giữ transcript reset archive và tránh reset session đang hoạt động. Dùng để ngăn session Telegram dài bị phình context.
+description: "Tự động kiểm tra và xoay session Telegram OpenClaw theo ngưỡng token an toàn (VPS chính hoặc ngưỡng 70.000 token cho Docker member VPS trên OpenClaw >= 2026.10.6), giữ lịch sử transcript và bỏ qua phiên đang hoạt động."
 ---
 
 # OpenClaw Session Token Rotation
@@ -76,3 +76,12 @@ Rerun an toàn vì session vừa reset sẽ có token thấp và không đạt n
 - Không ghép session theo chat ID nếu thiếu agent/account; dùng full agent/channel session-key prefix.
 - Backup `openclaw.json`, session store và crontab trước khi bật lịch production.
 - Không gửi tin Telegram thử thật trong quá trình kiểm tra.
+
+
+---
+
+## Xoay tự động ngưỡng 70.000 token cho Docker Member VPS (OpenClaw >= 2026.10.6)
+
+- Runner trên host: `/root/Automation/watchdog/shared_self_healing/scripts/rotate_member_sessions_70k.py` (đăng ký trong `project_config.json` dưới dạng `member_<label>_sessions`).
+- Trên **OpenClaw `2026.10.6+`**, `sessions.reset` giữ nguyên `sessionId` và đặt ranh giới reset (`lifecycleRevision` mới, token tươi về `0`): bắt buộc dùng `--reset-receipt-mode reset-boundary`.
+- Xem đầy đủ lệnh dry-run, đăng ký watchdog và kiểm tra tại `references/member-telegram-70k-rotation.md`.

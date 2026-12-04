@@ -123,14 +123,13 @@ Profile hiện tại:
 /root/Apps/member_vps_factory/profiles/openclaw-standard.json
 ```
 
-Profile giữ CPU `2`, RAM `4g`, swap `6g`, PID `1024`, OpenClaw `2026.9.4` với
-Node.js `>=24.16.0 <25` (hoặc `>=26.1.0`),
+Profile chuẩn hóa dùng OpenClaw từ `2026.10.6` trở lên (mặc định `2026.10.6`, truyền được `--openclaw-version` cho bản stable mới hơn `>= 2026.10.6`), Node.js thỏa engines (`>=24.22.1 <25 || >=26.12.1` cho `2026.10.x`, `>=24.16.0 <25 || >=26.1.0` cho `2026.11+`),
 endpoint mặc định `https://codex.anhlaptrinh.vn/v1` và image hiện hành. Không dựa vào model mặc định lưu trong profile production: luôn truyền `--primary-model gpt-6.2-sol` hoặc một trong hai ID còn lại theo chính sách. Cập nhật skill không tự sửa profile đang chạy. Profile được chuẩn hóa từ runtime sạch của
 `/root/Apps/member_vps/docker-users/data/minhvuong`; không sao chép volume,
 session, workspace cá nhân hoặc credential. Chỉ đổi image sau khi đã
 build/kiểm tra image versioned.
 
-Chính sách cài mới cập nhật ngày 2026-10-24: target phải là `openclaw@2026.10.6`, Node.js `>=24.22.1 <25 || >=26.12.1`, plugin Zalo nếu có cũng pin `2026.10.6`. Đoạn profile phía trên mô tả cấu hình cũ, không phải target mới. Trước khi tạo member, kiểm tra profile, pipeline core và kế hoạch dry-run thực tế; nếu vẫn pin `2026.9.4` hoặc Node không đạt engines thì dừng, báo cần cập nhật riêng profile/pipeline thay vì tạo member bản cũ. Cập nhật skill không tự sửa production profile, image, pipeline hoặc nâng runtime đang chạy.
+Chính sách cài mới (cập nhật 2026-12-04): mọi member mới bắt buộc cài bản stable từ `2026.10.6` trở lên (`>= 2026.10.6`), mặc định `2026.10.6` trong `profiles/openclaw-standard.json` và `create_member_openclaw_assistant.sh` (hỗ trợ `--openclaw-version <YYYY.M.D>` với mọi bản stable `>= 2026.10.6`); plugin `@openclaw/zalouser` nếu cài phải pin khớp đúng version core đang chạy. Model mặc định là `gpt-6.2-sol`.
 
 Factory CLI hỗ trợ thêm `--provider-base-url` và `--primary-model`; endpoint
 chỉ nhận HTTPS, còn API key vẫn phải đi qua file root-only mode `600`.

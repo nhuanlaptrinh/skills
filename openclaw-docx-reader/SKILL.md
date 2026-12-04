@@ -62,3 +62,7 @@ Script tự kiểm tra cấu trúc ZIP/CRC và giới hạn kích thước trư�
 - Không truyền đường dẫn host `/root/Apps/member_vps/...` vào công cụ Telegram; đây là đường dẫn host, không phải đường dẫn member-visible.
 - Không gửi lại nội dung/file vào group nếu người dùng chưa yêu cầu rõ.
 - Sau khi đọc xong, giữ file nguồn; không xóa tự động.
+
+## Lưu ý tương thích member legacy (vd: avata)
+
+- Luôn ưu tiên `/root/.agents/skills/openclaw-docx-reader/scripts/read_word.py` thay cho script cũ `/root/.openclaw/workspace/tools/extract_docx.py` (thiếu kiểm tra giới hạn ZIP và phần phụ OOXML).

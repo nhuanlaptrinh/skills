@@ -1,6 +1,6 @@
 ---
 name: anh-lap-trinh-multichannel-post
-description: Create and save Vietnamese personal-brand content in the "Anh Lập Trình" voice for Nguyễn Văn Nhuần. Use when the user asks to write, rewrite, polish, summarize, or save a personal Facebook post, especially from raw notes, story drafts, career lessons, AI/automation observations, or đời sống cá nhân; by default save every post as Markdown. Facebook personal posts must be saved to the dedicated "02_facebook_ca_nhan" folder when working in the training vault. For short posts under 2000 words, create and save only one Facebook version unless the user asks for Zalo.
+description: "Viết và lưu bài đăng Facebook cá nhân hoặc Zalo chuẩn giọng 'Anh Lập Trình' (Nguyễn Văn Nhuần) thành file Markdown trong 02_facebook_ca_nhan: gồm bài kể chuyện/bài học nghề, chia sẻ lợi ích ứng dụng/công cụ AI/automation dạng gạch đầu dòng hoặc trải nghiệm thực tế."
 ---
 
 # Anh Lập Trình Multichannel Post
@@ -108,3 +108,8 @@ Example:
 09 - Cong viec chua toi noi bay dat sang tao - Facebook.md
 09 - Cong viec chua toi noi bay dat sang tao - Zalo.md
 ```
+
+
+## Dạng bài chia sẻ App / Công cụ AI / Automation
+
+- Khi viết bài review, chia sẻ lợi ích ứng dụng hoặc kể chuyện áp dụng công cụ mới (đặt tên file `<NN> - <Topic Title> - Facebook.md` / `Zalo.md`), đọc quy tắc chi tiết tại `references/viet-chia-se-app-social.md`.

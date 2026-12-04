@@ -1,6 +1,6 @@
 ---
 name: cau-hinh-openclaw-codex-router
-description: Apply a custom Codex-compatible API to OpenClaw on another machine, set gpt-6.2-sol as the default model, and verify it without storing or exposing API keys in the skill.
+description: "Cấu hình API tương thích Token Codex (codex.anhlaptrinh.vn/v1) hoặc bổ sung primary/fallback model cho OpenClaw (gpt-6.2-sol mặc định, GPT-6.1-terra, gpt-6.2-astra) mà không làm lộ API key."
 ---
 
 # OpenClaw Codex Router
@@ -74,3 +74,9 @@ The key is read from `CODEX_API_KEY` by default. Use `--api-key-env OPENAI_API_K
 - If the probe targets `api.openai.com` instead of the configured base URL, stop and rename the provider away from reserved `codex` before retrying.
 - If the gateway is managed by a service, restart only that gateway after validation; do not recreate containers or alter unrelated channels.
 - Existing unrelated warnings may be reported, but do not fix them as part of this skill unless they block validation or the requested model.
+
+## Bổ sung Primary / Fallback Codex trên runtime đang chạy
+
+- Chỉ dùng ba model ID được phép: `gpt-6.2-sol` (mặc định), `GPT-6.1-terra`, `gpt-6.2-astra`; xác minh qua `/v1/models` trước khi ghi.
+- Chỉ thêm OpenAI OAuth làm fallback khi provider thực sự công bố đúng ID được phép; không tự bật DeepSeek hoặc model ngoài danh sách.
+- Script kiểm tra fallback: `scripts/test_openclaw_codex_fallback.sh` và hướng dẫn chi tiết tại `references/bo-sung-codex-fallback.md`.

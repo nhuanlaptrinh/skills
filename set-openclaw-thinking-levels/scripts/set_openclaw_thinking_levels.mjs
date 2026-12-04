@@ -138,11 +138,23 @@ function updateCatalogRoot(root, providerId, modelId, sourcePath, isMainConfig) 
   model.compat = compat;
 }
 
+function listConfiguredAgents(config) {
+  const entries = config?.agents?.entries;
+  if (entries && typeof entries === "object" && !Array.isArray(entries)) {
+    return Object.entries(entries)
+      .filter(([, value]) => value && typeof value === "object" && !Array.isArray(value))
+      .map(([id, agent]) => ({ id, ref: agent }));
+  }
+  const list = Array.isArray(config?.agents?.list) ? config.agents.list : [];
+  return list
+    .filter((agent) => agent && typeof agent === "object" && agent.id)
+    .map((agent) => ({ id: String(agent.id), ref: agent }));
+}
+
 function ensureAgent(config, agentId) {
-  const agents = Array.isArray(config?.agents?.list) ? config.agents.list : [];
-  const agent = agents.find((candidate) => candidate?.id === agentId);
-  if (!agent) fail(`Agent ${agentId} not found in openclaw.json`);
-  return agent;
+  const found = listConfiguredAgents(config).find((item) => item.id === agentId);
+  if (!found) fail(`Agent ${agentId} not found in openclaw.json`);
+  return found;
 }
 
 function resolveTarget(config, options) {
@@ -157,18 +169,17 @@ function resolveTarget(config, options) {
   if (options.allAgents) fail("--all-agents requires --provider and --model");
 
   const modelRef = options.agentId
-    ? effectiveAgentModel(config, ensureAgent(config, options.agentId))
+    ? effectiveAgentModel(config, ensureAgent(config, options.agentId).ref)
     : primaryModel(config?.agents?.defaults?.model);
   return splitModelRef(modelRef);
 }
 
 function selectAgents(config, options, target) {
-  const agents = Array.isArray(config?.agents?.list) ? config.agents.list : [];
   if (options.agentId) return [ensureAgent(config, options.agentId)];
   if (!options.allAgents) return [];
 
-  return agents.filter((agent) => {
-    const modelRef = effectiveAgentModel(config, agent);
+  return listConfiguredAgents(config).filter((item) => {
+    const modelRef = effectiveAgentModel(config, item.ref);
     if (!modelRef.includes("/")) return false;
     const resolved = splitModelRef(modelRef);
     return sameValue(resolved.provider, target.provider) && sameValue(resolved.model, target.model);
@@ -240,7 +251,7 @@ const target = resolveTarget(updatedConfig, options);
 const selectedAgents = selectAgents(updatedConfig, options, target);
 
 if (options.agentId) {
-  const agentRef = effectiveAgentModel(updatedConfig, selectedAgents[0]);
+  const agentRef = effectiveAgentModel(updatedConfig, selectedAgents[0].ref);
   const resolvedAgentRef = splitModelRef(agentRef);
   if (!sameValue(resolvedAgentRef.provider, target.provider) || !sameValue(resolvedAgentRef.model, target.model)) {
     fail(`Agent ${options.agentId} uses ${agentRef}, not ${target.provider}/${target.model}`);
@@ -253,7 +264,7 @@ if (options.allAgents && selectedAgents.length === 0) {
 updateCatalogRoot(updatedConfig, target.provider, target.model, configPath, true);
 if (options.defaultLevel) {
   if (selectedAgents.length > 0) {
-    for (const agent of selectedAgents) agent.thinkingDefault = options.defaultLevel;
+    for (const item of selectedAgents) item.ref.thinkingDefault = options.defaultLevel;
   } else {
     updatedConfig.agents = updatedConfig.agents || {};
     updatedConfig.agents.defaults = updatedConfig.agents.defaults || {};

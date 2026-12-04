@@ -1,6 +1,6 @@
 ---
 name: openclaw-zalo-reliability
-description: Diagnose, recover, harden, and operate OpenClaw Zalo Personal on Docker member VPS systems. Use when Zalo receives no reply, inbound or outbound delivery fails, the listener exits, sessions become long-running or oversized, both Telegram and Zalo stop because the member Gateway is absent or unmanaged, Supervisor configuration drifts, recurring failures need Shared Watchdog prevention, files or heavy tasks are delivered unreliably, or Zalo QR login is required as a last resort.
+description: "Điểm vào duy nhất để chẩn đoán, khôi phục và gia cố kênh Zalo Personal (zalouser) trên OpenClaw >= 2026.10.6 (Docker member hoặc host): xử lý Zalo im lặng/listener closed, treo inbound/outbound, nghẽn gửi file, Supervisor/Gateway recovery và watchdog."
 ---
 
 For installing this reliability layer on another Docker member, use the
@@ -557,3 +557,16 @@ Acceptance requires one owner-approved attachment sent through the ordinary mess
 ### Guard v2: stage the hydrated attachment (2026-09-23)
 
 The first local-media guard set `buffer` but retained the original `media` path. That was insufficient for a Zalo plugin branch that prefers `mediaUrl`. The current portable patch is v2: it reads the local path with the normal media policy, validates the bounded base64, stages the bytes in the canonical outbound media store, and replaces `media`, `mediaUrl`, and `mediaUrls` with the staged path before dispatch. This closes the remaining path-specific upload timeout.
+
+
+## Kiểm tra nhanh Gateway Supervisor trên host
+
+```bash
+/usr/bin/python3 /root/Automation/watchdog/shared_self_healing/scripts/check_member_gateway_supervisor.py \
+  --container user-<member> --member-home <HOME> --member-label <member> --gateway-user root --dry-run
+```
+
+
+## Quy trình End-to-End khi Zalo không phản hồi
+
+- Đọc thêm runbook tổng hợp từng bước chẩn đoán từ container -> Supervisor -> listener -> session -> delivery tại `references/zalo-no-response-end-to-end.md`.

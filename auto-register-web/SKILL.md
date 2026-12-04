@@ -1,5 +1,5 @@
 ---
-skill_name: auto-register-web
+name: auto-register-web
 description: Tự động đăng ký tài khoản trên website (Voomly và các nền tảng tương tự) sử dụng Selenium WebDriver với Python.
 version: "2.0"
 author: AI Assistant

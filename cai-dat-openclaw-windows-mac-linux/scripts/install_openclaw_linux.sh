@@ -5,7 +5,9 @@ TOKEN="${TOKEN:-chatbot}"
 PORT="${PORT:-18789}"
 BIND="${BIND:-loopback}"
 SKIP_CODEX="${SKIP_CODEX:-0}"
-OPENCLAW_VERSION="2026.11.2"
+MIN_OPENCLAW_VERSION="2026.10.6"
+OPENCLAW_VERSION_EXPLICIT="${OPENCLAW_VERSION:+1}"
+OPENCLAW_VERSION="${OPENCLAW_VERSION:-2026.11.2}"
 DASHBOARD_URL="http://127.0.0.1:${PORT}/"
 TOKEN_CODEX_BASE_URL="https://codex.anhlaptrinh.vn/v1"
 TOKEN_CODEX_MODEL_ID="${TOKEN_CODEX_MODEL_ID:-gpt-6.2-sol}"
@@ -28,12 +30,25 @@ ensure_linux() {
 }
 
 require_supported_node() {
-  node -e '
+  OPENCLAW_TARGET_VER="$OPENCLAW_VERSION" node -e '
 const [major, minor, patch] = process.versions.node.split(".").map(Number);
-const supported = (major === 24 && minor >= 16) ||
-  major > 26 || (major === 26 && minor >= 1);
+const m = (process.env.OPENCLAW_TARGET_VER || "").match(/^(\d{4})\.(\d{1,2})\.(\d{1,2})$/);
+if (!m) {
+  console.error(`Invalid OPENCLAW_VERSION "${process.env.OPENCLAW_TARGET_VER}". Expected YYYY.M.D >= 2026.10.6.`);
+  process.exit(2);
+}
+const [, y, mo, d] = m.map(Number);
+if (y < 2026 || (y === 2026 && (mo < 10 || (mo === 10 && d < 6)))) {
+  console.error(`Unsupported OpenClaw target ${process.env.OPENCLAW_TARGET_VER}. Must be >= 2026.10.6.`);
+  process.exit(2);
+}
+const needs2422 = (y === 2026 && mo === 10);
+const supported = needs2422
+  ? ((major === 24 && (minor > 22 || (minor === 22 && patch >= 1))) || major > 26 || (major === 26 && (minor > 12 || (minor === 12 && patch >= 1))))
+  : ((major === 24 && minor >= 16) || major > 26 || (major === 26 && minor >= 1));
 if (!supported) {
-  console.error(`Unsupported Node.js ${process.versions.node}. OpenClaw 2026.11.2 requires >=24.16.0 <25 || >=26.1.0. Install a supported Node.js release, then rerun.`);
+  const req = needs2422 ? ">=24.22.1 <25 || >=26.12.1" : ">=24.16.0 <25 || >=26.1.0";
+  console.error(`Unsupported Node.js ${process.versions.node}. OpenClaw ${process.env.OPENCLAW_TARGET_VER} requires ${req}. Install a supported Node.js release, then rerun.`);
   process.exit(1);
 }
 '
@@ -71,6 +86,20 @@ ensure_node_python() {
   python3 -m pip --version || true
 }
 
+version_at_least() {
+  INSTALLED_RAW="$1" MIN_VER="$2" node -e '
+const m1 = (process.env.INSTALLED_RAW || "").match(/(?:^|\s)(\d{4})\.(\d{1,2})\.(\d{1,2})(?:\s|\(|$)/);
+const m2 = (process.env.MIN_VER || "").match(/^(\d{4})\.(\d{1,2})\.(\d{1,2})$/);
+if (!m1 || !m2) process.exit(1);
+const a = m1.slice(1).map(Number), b = m2.slice(1).map(Number);
+for (let i = 0; i < 3; i++) {
+  if (a[i] > b[i]) process.exit(0);
+  if (a[i] < b[i]) process.exit(1);
+}
+process.exit(0);
+'
+}
+
 ensure_openclaw() {
   local version_pattern="(^|[[:space:]])${OPENCLAW_VERSION//./\\.}([[:space:]]|$)"
   local installed_version=""
@@ -82,6 +111,9 @@ ensure_openclaw() {
     if [[ "$installed_version" =~ $version_pattern ]]; then
       needs_install="0"
       action="OpenClaw CLI ${OPENCLAW_VERSION} already installed"
+    elif [[ -z "$OPENCLAW_VERSION_EXPLICIT" ]] && version_at_least "$installed_version" "$MIN_OPENCLAW_VERSION"; then
+      needs_install="0"
+      action="OpenClaw CLI (${installed_version}) already satisfies >= ${MIN_OPENCLAW_VERSION}"
     else
       action="Updating OpenClaw CLI from ${installed_version:-unknown} to ${OPENCLAW_VERSION}"
     fi
@@ -100,8 +132,12 @@ ensure_openclaw() {
 
   installed_version="$(openclaw --version)"
   printf '%s\n' "$installed_version"
-  if [[ ! "$installed_version" =~ $version_pattern ]]; then
+  if [[ -n "$OPENCLAW_VERSION_EXPLICIT" && ! "$installed_version" =~ $version_pattern ]]; then
     echo "Expected OpenClaw ${OPENCLAW_VERSION}; stopping before configuration." >&2
+    exit 1
+  fi
+  if ! version_at_least "$installed_version" "$MIN_OPENCLAW_VERSION"; then
+    echo "Expected OpenClaw >= ${MIN_OPENCLAW_VERSION}; stopping before configuration." >&2
     exit 1
   fi
 }

@@ -5,8 +5,7 @@ description: Chuẩn hóa một Telegram bot OpenClaw về agent main/workspace 
 
 # Cấp Full Quyền Telegram OpenClaw
 
-Baseline production target: OpenClaw `2026.9.5` with Node.js
-`>=24.16.0 <25` (hoặc `>=26.1.0`).
+Baseline production target: OpenClaw từ `2026.10.6` trở lên (`>= 2026.10.6`) với Node.js thỏa `engines.node` (ưu tiên `>=24.22.1 <25` hoặc `>=26.12.1`).
 
 Điều phối ba skill gốc theo thứ tự an toàn. Không sao chép logic sửa JSON vào skill này.
 

@@ -11,7 +11,7 @@ description: Upgrade OpenClaw on the main VPS host with pinned official updates,
 - Global package: `/usr/lib/node_modules/openclaw`; executable: `/usr/bin/openclaw`.
 - Manager: root user systemd `openclaw-gateway.service`, port `18789`.
 - Project note: `/root/_Second_AI_Brain/projects/AI_runtime.md`.
-- Input `TARGET`: exact version authorized by the owner. On 2026-10-15, npm `latest` resolved to `2026.10.3`; recheck for future requests.
+- Input `TARGET`: exact stable version `>= 2026.10.6` authorized by the owner (never downgrade below `2026.10.6` or use unapproved beta/rc tags; inspect `npm view openclaw dist-tags --json` and `engines` before applying).
 - Input `BACKUP`: a new timestamped directory under `/root/_Backups/openclaw/root-upgrade-<UTC>` with mode `0700`.
 - Outputs: pinned CLI/Gateway, converged official plugins, healthy baseline channels, backup and sanitized operator notes. No Sheet, upload or social publishing is involved.
 

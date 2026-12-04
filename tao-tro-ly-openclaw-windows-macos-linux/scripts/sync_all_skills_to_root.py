@@ -22,9 +22,22 @@ IGNORED_NAMES = {
     ".DS_Store",
     "__pycache__",
     "node_modules",
+    "venv",
+    ".venv",
 }
 IGNORED_SUFFIXES = {".pyc", ".pyo"}
-EXPECTED_OPENCLAW_VERSION = "2026.10.6"
+MIN_OPENCLAW_VERSION = (2026, 10, 6)
+MIN_OPENCLAW_VERSION_TEXT = "2026.10.6"
+
+
+def parse_openclaw_version(raw_output: str) -> tuple[int, int, int] | None:
+    match = re.search(r"(?<![\w.])(\d{4})\.(\d{1,2})\.(\d{1,2})(?![\d.])", raw_output)
+    if not match:
+        return None
+    year, month, day = (int(part) for part in match.groups())
+    if not (1 <= month <= 12 and 1 <= day <= 60):
+        return None
+    return (year, month, day)
 
 
 def is_admin() -> bool:
@@ -206,9 +219,11 @@ def main() -> int:
         capture_output=True,
         text=True,
     ).stdout
-    version_pattern = rf"(?<![\w.+-]){re.escape(EXPECTED_OPENCLAW_VERSION)}(?![\w.+-])"
-    if not re.search(version_pattern, version):
-        raise RuntimeError(f"OpenClaw phải đúng version {EXPECTED_OPENCLAW_VERSION}")
+    parsed_version = parse_openclaw_version(version)
+    if parsed_version is None or parsed_version < MIN_OPENCLAW_VERSION:
+        raise RuntimeError(
+            f"OpenClaw phải từ version {MIN_OPENCLAW_VERSION_TEXT} trở lên (hiện tại: {version.strip() or 'unknown'})"
+        )
     openclaw_root = (args.openclaw_root or default_openclaw_root()).resolve()
     source_roots = [path.resolve() for path in args.source] or default_sources(openclaw_root)
     if args.source:

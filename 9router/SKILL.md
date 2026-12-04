@@ -1,6 +1,6 @@
 ---
 name: 9router
-description: Entry point for 9Router — local/remote AI gateway with OpenAI-compatible REST for chat, image, TTS, embeddings, web search, web fetch. Use when the user mentions 9Router, NINEROUTER_URL, or wants AI without writing provider boilerplate. This skill covers setup + indexes capability skills; fetch the relevant capability SKILL.md from the URLs below when needed.
+description: "Unified 9Router AI gateway skill (OpenAI/Anthropic-compatible REST) for chat/code-gen, image generation, TTS, STT, embeddings, web search, and web fetch. Use whenever the user mentions 9Router, NINEROUTER_URL, or needs chat, image, audio, embedding, search, or URL fetch via 9Router."
 ---
 
 # 9Router
@@ -42,19 +42,19 @@ Response shape:
 ]}
 ```
 
-## Capability skills
+## Capability guides (local references)
 
-When the user needs a specific capability, fetch that skill's `SKILL.md` from its raw URL:
+Read the matching local reference inside `/root/.agents/skills/9router/references/` when implementing a capability:
 
-| Capability | Raw URL |
-|---|---|
-| Chat / code-gen | https://raw.githubusercontent.com/decolua/9router/refs/heads/master/skills/9router-chat/SKILL.md |
-| Image generation | https://raw.githubusercontent.com/decolua/9router/refs/heads/master/skills/9router-image/SKILL.md |
-| Text-to-speech | https://raw.githubusercontent.com/decolua/9router/refs/heads/master/skills/9router-tts/SKILL.md |
-| Speech-to-text | https://raw.githubusercontent.com/decolua/9router/refs/heads/master/skills/9router-stt/SKILL.md |
-| Embeddings | https://raw.githubusercontent.com/decolua/9router/refs/heads/master/skills/9router-embeddings/SKILL.md |
-| Web search | https://raw.githubusercontent.com/decolua/9router/refs/heads/master/skills/9router-web-search/SKILL.md |
-| Web fetch (URL → markdown) | https://raw.githubusercontent.com/decolua/9router/refs/heads/master/skills/9router-web-fetch/SKILL.md |
+| Capability | Endpoint | Local Reference |
+|---|---|---|
+| Chat / code-gen | `POST /v1/chat/completions` or `/v1/messages` | `references/chat.md` |
+| Image generation | `POST /v1/images/generations` | `references/image.md` |
+| Text-to-speech (TTS) | `POST /v1/audio/speech` | `references/tts.md` |
+| Speech-to-text (STT) | `POST /v1/audio/transcriptions` | `references/stt.md` |
+| Embeddings | `POST /v1/embeddings` | `references/embeddings.md` |
+| Web search | `POST /v1/search` | `references/web-search.md` |
+| Web fetch (URL → markdown) | `POST /v1/web/fetch` | `references/web-fetch.md` |
 
 ## Errors
 

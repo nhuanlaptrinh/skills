@@ -1,10 +1,8 @@
 ---
-name: Zalo nhắn riêng theo SĐT
-description: >-
-  Dùng khi cần bật hoặc sao chép tính năng nhắn riêng Zalo theo số điện thoại
-  cho một member OpenClaw trên bất kỳ VPS nào: tích hợp tool tìm theo SĐT, gán
-  chủ sở hữu, rồi tra số trước khi gửi tin nhắn riêng.
+name: zalo-nhan-rieng-theo-sdt
+description: "Bổ sung bộ công cụ Zalo cá nhân (zca-js / @openclaw/zalouser) cho member OpenClaw >= 2026.10.6: (1) tìm tài khoản theo SĐT để nhắn riêng (zalouser_find_user_by_phone) và (2) lấy danh sách thành viên nhóm Zalo để owner nhắn riêng (zalouser_get_group_members)."
 ---
+
 # Zalo nhắn riêng theo SĐT
 
 Bật cho một member OpenClaw khả năng tìm tài khoản Zalo theo số điện thoại rồi nhắn riêng. Áp dụng cho mọi VPS/member có plugin Zalo (`@openclaw/zalouser` / `zca-js`). Chỉ sửa member được chỉ định.
@@ -70,3 +68,10 @@ Không tự gửi tin khi chỉ được yêu cầu tích hợp/cấu hình.
 ## 5. Báo cáo
 
 Báo: file đã sửa, đường dẫn backup và rollback, tool đã đăng ký chưa, đã reload chưa, Zalo còn connected không, owner nào đã thêm (không in secret). Nhắc: tìm được không đồng nghĩa nhắn được; nâng cấp plugin có thể ghi đè bản tích hợp.
+
+
+---
+
+## Công cụ lấy thành viên nhóm Zalo (`zalouser_get_group_members`)
+
+- Khi cần bổ sung thêm tool lấy danh sách thành viên một nhóm Zalo để owner ra lệnh trong nhóm/DM rồi nhắn riêng từng thành viên (không mở quyền tra SĐT ra group), đọc hướng dẫn chi tiết tại `references/zalo-lay-thanh-vien-nhom.md`.

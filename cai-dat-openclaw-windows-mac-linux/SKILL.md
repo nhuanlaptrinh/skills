@@ -15,10 +15,10 @@ description: "Cài đặt hoặc sửa OpenClaw trên Windows, macOS và Linux v
 ## Defaults
 
 - Dashboard URL must always be `http://127.0.0.1:18789/`.
-- OpenClaw CLI must always be installed as fixed `openclaw@2026.11.2` (policy updated 2026-11-09).
-- Do not use `latest` or an unspecified version. Verify the Node engine with `npm view openclaw@2026.11.2 engines --json`, then confirm `openclaw --version` returns `2026.11.2`.
-- Node.js must satisfy `>=24.16.0 <25 || >=26.1.0`. Prefer Node.js `24.x`; do not accept an older installed Node merely because `node` and `npm` exist. The scripts stop before OpenClaw installation/configuration if Node is unsupported and verify the installed OpenClaw version before onboarding.
-- Do not use a floating latest tag or any other OpenClaw version unless the user explicitly names that version in the current request. If OpenClaw is already installed, update it to the exact target version; if it is absent, install the exact target version as a fresh installation.
+- OpenClaw CLI must be installed at a stable release **from `2026.10.6` onwards (`>= 2026.10.6`)** (installer default `OPENCLAW_VERSION=2026.11.2`, configurable via `OPENCLAW_VERSION` or `-OpenClawVersion` to any stable release `>= 2026.10.6`).
+- Do not use an unpinned `latest` tag or any release older than `2026.10.6`. Verify the Node engine with `npm view "openclaw@$OPENCLAW_VERSION" engines --json`, then confirm `openclaw --version` is `>= 2026.10.6` (and matches `OPENCLAW_VERSION` when explicitly specified).
+- Node.js must satisfy `>=24.22.1 <25 || >=26.12.1` for `2026.10.x` and `>=24.16.0 <25 || >=26.1.0` for `2026.11.x+`. Prefer Node.js `24.x` (`>=24.22.1`); do not accept an older installed Node merely because `node` and `npm` exist.
+- If OpenClaw is already installed at `>= 2026.10.6` and the user did not explicitly request a different `OPENCLAW_VERSION`, keep the installed version without downgrading; if it is absent or `< 2026.10.6`, install/upgrade to `OPENCLAW_VERSION` (`>= 2026.10.6`).
 - Gateway port must default to `18789`.
 - Gateway bind must default to `loopback` so only the local computer can connect.
 - Gateway auth mode must default to `token`.
@@ -37,7 +37,7 @@ description: "Cài đặt hoặc sửa OpenClaw trên Windows, macOS và Linux v
 ## Workflow
 
 1. Detect the operating system first.
-2. Always use the fixed OpenClaw version `2026.11.2`.
+2. Use a stable OpenClaw version `>= 2026.10.6` (installer default `2026.11.2`; override via `OPENCLAW_VERSION` / `-OpenClawVersion`).
 3. On Windows, prefer `scripts/install_openclaw_windows.ps1`.
 4. On macOS/MacBook, prefer `scripts/install_openclaw_macos.sh`.
 5. On Linux, prefer `scripts/install_openclaw_linux.sh`.
@@ -47,9 +47,9 @@ description: "Cài đặt hoặc sửa OpenClaw trên Windows, macOS và Linux v
 
 ## Cài mới hoặc nâng cấp OpenClaw
 
-- Nếu lệnh `openclaw` đã có trong `PATH`, đọc phiên bản hiện tại trước. Nếu phiên bản khác `2026.11.2`, cập nhật bằng `npm install --engine-strict -g openclaw@2026.11.2`; nếu đã đúng phiên bản thì không cài lại không cần thiết.
-- Nếu chưa có lệnh `openclaw`, cài mới bằng đúng `openclaw@2026.11.2`.
-- Cả hai trường hợp đều phải kiểm tra `openclaw --version` khớp chính xác `2026.11.2` trước khi chạy onboarding hoặc sửa provider.
+- Nếu lệnh `openclaw` đã có trong `PATH`, đọc phiên bản hiện tại trước: nếu đã đạt `>= 2026.10.6` và người dùng không chỉ định bản cụ thể khác thì giữ nguyên không hạ bản; nếu thấp hơn `2026.10.6` (hoặc người dùng yêu cầu bản cụ thể `>= 2026.10.6`), cập nhật bằng `npm install --engine-strict -g "openclaw@${OPENCLAW_VERSION}"`.
+- Nếu chưa có lệnh `openclaw`, cài mới bản stable `${OPENCLAW_VERSION}` (`>= 2026.10.6`, mặc định `2026.11.2`).
+- Cả hai trường hợp đều phải kiểm tra `openclaw --version` đạt `>= 2026.10.6` trước khi chạy onboarding hoặc sửa provider.
 - Không xóa `~/.openclaw`; trên máy đã có cấu hình, backup file liên quan trước khi chạy thật, rồi validate và restart Gateway sau khi cập nhật.
 
 ## Chọn model và kiểm tra trước khi chạy

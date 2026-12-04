@@ -1,6 +1,6 @@
 ---
 name: openclaw-zalo-qr-login
-description: Hướng dẫn đăng nhập lại Zalo Personal cho OpenClaw bằng QR trên VPS/headless, gửi QR trực tiếp tới Telegram owner hoặc đồng bộ ra web, và giữ nguyên cấu hình không liên quan. Use when Codex needs to regenerate expired Zalo QR, authorize an owner-triggered Telegram QR workflow, onboard/re-login OpenClaw Zalo Personal, or configure dmPolicy/groupPolicy safely.
+description: "Đăng nhập lại Zalo Personal (zalouser) cho OpenClaw >= 2026.10.6 trên VPS/Docker member bằng cách tạo và gửi trực tiếp ảnh QR còn hiệu lực tới DM Telegram owner (ưu tiên /zaloqr hoặc telegram_zalo_login_qr nếu đã cài), xác minh biên nhận và giữ nguyên cấu hình khác."
 ---
 
 # OpenClaw Zalo QR Login (Quét Mã Zalo User)
@@ -221,3 +221,10 @@ Sau khi xác nhận trên điện thoại:
 - Trước cài: chạy `node --test scripts/test_receipt.mjs` và `python3 -B scripts/test_deploy.py` trong skill `telegram-zalo-owner-login` (offline, không tạo QR/gửi tin). Sau cài: `openclaw plugins list --json` và `openclaw plugins inspect <id> --runtime --json` phải thấy `loaded`, tool `telegram_zalo_login_qr` và command `zaloqr`; có config/doctor sạch không đủ chứng minh plugin load.
 - Khi được phép apply runtime, backup từng file `<file>.bak-<timestamp>`, giữ watchdog lock đúng member rồi `openclaw plugins reload <id> --json`; `restartRequired=false` thì KHÔNG restart. Nếu `true` hoặc reload lỗi, dừng và hỏi owner, không tự restart gateway/container/service. Sửa kho skill/template không đồng nghĩa đã reload member; không chạy helper `--apply` có stop/start khi task cấm restart.
 - Probe `zalouser` mỗi **30 phút**, lệch phút giữa member; không tự đổi cron production. Không logout, tạo/gửi QR hay gửi tin Telegram/Zalo trong lượt sửa/kiểm thử offline; live test chỉ khi owner yêu cầu riêng.
+
+
+## Quy tắc gửi QR trực tiếp qua Telegram (không đẩy sang dashboard)
+
+- Nếu runtime đã cài `telegram-zalo-owner-login`, ưu tiên gọi tool `telegram_zalo_login_qr` hoặc lệnh `/zaloqr` trong DM owner.
+- Phân biệt rõ 3 trạng thái: **chưa tạo QR**, **đã gửi QR có biên nhận**, **đăng nhập Zalo đã xác minh**; chỉ gửi vào DM owner đã xác minh, tuyệt đối không gửi QR vào group.
+- Xem đầy đủ checklist chẩn đoán tài khoản/runtime tại `references/telegram-zalo-qr-delivery.md`.
