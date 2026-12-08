@@ -1,88 +1,152 @@
 ---
 name: openclaw-session-token-rotation
-description: "Tự động kiểm tra và xoay session Telegram OpenClaw theo ngưỡng token an toàn (VPS chính hoặc ngưỡng 70.000 token cho Docker member VPS trên OpenClaw >= 2026.10.6), giữ lịch sử transcript và bỏ qua phiên đang hoạt động."
+description: "Tự động kiểm tra và xoay session OpenClaw (70.000 token mặc định) cho Zalo Personal (zalouser), Telegram hoặc đồng thời cả 2 kênh trên Docker Member VPS (OpenClaw >= 2026.9.9, full handoff >= 2026.10.6) và OpenClaw Host VPS. Tự động nhận diện kênh từ openclaw.json, ghi handoff note 40 tin cuối trước khi xoay, có trần cắt khẩn cấp 180.000 token, giữ nguyên lịch sử transcript và bỏ qua phiên đang hoạt động."
 ---
 
-# OpenClaw Session Token Rotation
+# OpenClaw Session Token Rotation (70k — Zalo & Telegram)
 
-## Khi dùng
+Skill hợp nhất dùng để cài đặt, kiểm tra hoặc nâng cấp cơ chế **tự động xoay (reset) context ở ngưỡng `70.000` tokens** cho **Zalo Personal (`zalouser`)**, **Telegram** hoặc **cả 2 kênh** trong cùng một job duy nhất, đồng thời hỗ trợ xoay session trên **OpenClaw Host VPS**.
 
-Dùng khi một bot OpenClaw có session Telegram dài, nhiều toolResult hoặc compaction chậm, và cần xoay session trước khi chạm giới hạn context. Skill này chỉ áp dụng trên VPS chính nếu người vận hành yêu cầu; không tự động đụng member VPS.
+- Reset bằng RPC chính thức `sessions.reset` để mở context mới nhẹ, **không xóa lịch sử hội thoại cũ** (transcript cũ vẫn được OpenClaw lưu trữ).
+- Không tốn token AI (job hạ tầng thuần Python/RPC), không gửi tin nhắn thử hay thông báo làm phiền khách hàng.
 
-## Project và script
+---
 
-- Project: `/root/Automation/openclaw/session_maintenance`
-- Script: `/root/Automation/openclaw/session_maintenance/rotate_sessions_by_tokens.py`
-- Wrapper có `flock`: `/root/Automation/openclaw/session_maintenance/run_rotate_sessions.sh`
-- Log cron: `/root/Automation/openclaw/session_maintenance/logs/rotate_sessions.log`
-- Config OpenClaw: `/root/.openclaw/openclaw.json`
-- Session store của bot tài chính: `/root/.openclaw/agents/quanlychitieugd/sessions`
+## 1. Docker Member VPS (Chuẩn 70.000 Tokens — Tự Nhận Diện Zalo / Telegram / Cả 2)
 
-## Dry-run
+### Phạm vi & điều kiện
+
+- Host Linux chạy Docker, Python 3.10+, `crontab` của `root` và Shared Watchdog Center (`/root/Automation/watchdog/shared_self_healing`).
+- Hỗ trợ **OpenClaw `2026.9.9` trở lên** (`openclaw --version` trong container được dò tự động kèm kiểm tra `expectedSessionId`):
+  - **Nhánh `full` (`OpenClaw >= 2026.10.6`)**: dùng runner `rotate_sessions_70k_handoff.py`, `--reset-receipt-mode auto` (xác nhận `reset-boundary` giữ nguyên `sessionId`, đổi `lifecycleRevision`, token tươi về `0`), tự lưu ghi chú bàn giao (`handoff note` 40 tin gần nhất, đã khử secret, `<= 4.5 KB`) vào `<workspace>/memory/handoff-<channel>-<kind>-<chat-id>.md` và chèn idempotent 2 rule (`openclaw-context-handoff`, `openclaw-anti-stall`, tự nâng cấp marker `zalo-*` cũ nếu có) vào `<workspace>/AGENTS.md`.
+  - **Nhánh `compat` (`2026.9.9` – `2026.10.5` hoặc `--no-auto-features`)**: dùng runner `rotate_sessions_70k.py`, `--reset-receipt-mode auto` (nhận diện `sessionId` mới).
+- **Tự động phát hiện kênh (`--channels auto`, mặc định)**:
+  - Đọc `<member-data-dir>/.openclaw/openclaw.json`:
+    - Chỉ bật **Zalo (`zalouser`)** $\rightarrow$ gắn `--key-prefix agent:<agent>:zalouser:`
+    - Chỉ bật **Telegram (`telegram`)** $\rightarrow$ gắn `--key-prefix agent:<agent>:telegram:`
+    - Bật **cả Zalo lẫn Telegram** $\rightarrow$ gắn đồng thời cả 2 `--key-prefix` trong **1 job duy nhất** (`member_<label>_sessions`)
+  - Có thể chỉ định tường minh: `--channels both | zalo | telegram`.
+- **Ngưỡng bảo vệ kép**:
+  - **Ngưỡng thường (`--threshold 70000`)**: chỉ xoay khi `totalTokens >= 70000`, `totalTokensFresh=true`, không có run đang chạy và phiên đã nghỉ đủ `--idle-seconds 180` (3 phút).
+  - **Trần cắt khẩn cấp (`--force-threshold 180000`, đặt `0` để tắt)**: khi `totalTokens >= 180000` (trước bậc giá x2 `272K` của Codex), ưu tiên buộc `sessions.reset` ngay (`mode=force`, không chờ hết `180s`) để cắt vòng lặp ping-pong nhóm nhưng vẫn fail-closed với phiên archived/incognito/stale.
+- **Lưu ý đường dẫn `--member-data-dir`**: phải là thư mục trên host chứa trực tiếp `.openclaw/openclaw.json` và `.openclaw/state/openclaw.sqlite` (ví dụ `/root/Apps/member_vps/docker-users/data/<member>/root` nếu `HOME=/root`, hoặc `/root/Apps/member_vps/docker-users/data/<member>` nếu `HOME=/home/<member>`). Luôn đối chiếu `docker inspect` trước khi chạy.
+
+### Dry-run (Bắt buộc chạy trước)
 
 ```bash
-/root/Automation/openclaw/session_maintenance/run_rotate_sessions.sh --dry-run
+BASE=/root/.agents/skills/openclaw-session-token-rotation
+D=/root/Apps/member_vps/docker-users/data/<member>/root   # hoặc .../data/<member> tùy mount HOME
+
+python3 "$BASE/scripts/install.py" \
+  --container user-<member> \
+  --member-label <member> \
+  --member-home /root \
+  --member-data-dir "$D" \
+  --channels auto \
+  --threshold 70000 \
+  --dry-run
 ```
 
-Kiểm tra bot khác hoặc prefix khác:
+### Cài mới hoặc Nâng cấp member đang chạy (`--apply`)
+
+- **Cài mới** cho một member (mặc định lịch `* * * * *`, hoặc truyền `--cron-schedule '5-59/15 * * * *'` để giãn tải host):
+
+```bash
+python3 "$BASE/scripts/install.py" \
+  --container user-<member> \
+  --member-label <member> \
+  --member-home /root \
+  --member-data-dir "$D" \
+  --channels auto \
+  --threshold 70000 \
+  --apply
+```
+
+- **Nâng cấp member đã có job đơn kênh cũ** (ví dụ từ chỉ Zalo hoặc chỉ Telegram lên runner gộp Zalo + Telegram + handoff, giữ nguyên lịch cron giãn tải hiện có): thêm `--upgrade` (và `--upgrade-runtime` khi cập nhật file runner dùng chung đã rà soát):
+
+```bash
+python3 "$BASE/scripts/install.py" \
+  --container user-<member> \
+  --member-label <member> \
+  --member-home <member-home> \
+  --member-data-dir "$D" \
+  --channels auto \
+  --upgrade \
+  --dry-run
+# Kiểm tra kết quả dry-run rồi đổi --dry-run thành --apply
+```
+
+### Chạy quét lẻ bằng runner (Read-only Dry-run)
+
+```bash
+python3 /root/.agents/skills/openclaw-session-token-rotation/scripts/rotate_sessions.py \
+  --container user-<member> \
+  --member-home <member-home> \
+  --channels both \
+  --threshold 70000 \
+  --dry-run
+```
+
+### Input, Output và Nơi lưu file (Docker Member)
+
+- **Input**: metadata từ `openclaw gateway call sessions.list` (và 40 tin gần nhất từ `sessions.get` khi ghi handoff note).
+- **Nơi lưu cấu hình & thực thi**:
+  - Runner cài tại: `/root/Automation/watchdog/shared_self_healing/scripts/rotate_sessions_70k_handoff.py` (hoặc `rotate_sessions_70k.py`).
+  - Registry: `/root/Automation/watchdog/shared_self_healing/project_config.json` (key `member_<label>_sessions`).
+  - Launcher: `/root/Automation/watchdog/shared_self_healing/run_project.sh`.
+  - Log & Lock: `/root/Automation/watchdog/shared_self_healing/logs/member_<label>_sessions.log` và `state/member_<label>_sessions.lock`.
+  - Handoff note: `<member-data-dir>/.openclaw/workspace/memory/handoff-<channel>-<kind>-<chat-id>.md` (`0600`).
+  - Backup tự động trước khi ghi: `/root/_Backups/member_<label>_sessions-70k/<UTC_TIMESTAMP>/` (`openclaw.json`, snapshot nhất quán `openclaw.sqlite`, `crontab.before`, `project_config.json.before`, `AGENTS.md.before`).
+- **Sheet / API ngoài**: Không ghi Google Sheet, không gọi API AI hay webhook ngoài.
+
+### Kiểm tra Unit Test, Rerun và Rollback
+
+```bash
+BASE=/root/.agents/skills/openclaw-session-token-rotation
+python3 "$BASE/scripts/test_rotation.py"
+python3 "$BASE/scripts/test_installer.py"
+python3 "$BASE/scripts/test_compat.py"
+
+# Xem cron và log sau khi cài:
+crontab -l | grep -A2 -B1 'member_<member>_sessions_70k'
+tail -n 40 /root/Automation/watchdog/shared_self_healing/logs/member_<member>_sessions.log
+```
+
+- **Rerun thủ công** (chỉ khi chủ hệ thống yêu cầu xoay ngay): `/root/Automation/watchdog/shared_self_healing/run_project.sh member_<member>_sessions`.
+- **Tạm dừng / Rollback**: Xem chi tiết tại [references/rollback.md](references/rollback.md).
+
+---
+
+## 2. OpenClaw Standalone Host VPS (`/root/.openclaw`)
+
+Dùng cho các agent chạy trực tiếp trên systemd của VPS chính (không nằm trong Docker container member):
+
+- **Project & Script**:
+  - Wrapper có `flock`: `/root/Automation/openclaw/session_maintenance/run_rotate_sessions.sh`
+  - Script Python: `/root/Automation/openclaw/session_maintenance/rotate_sessions_by_tokens.py`
+  - Log: `/root/Automation/openclaw/session_maintenance/logs/rotate_sessions_<agent>.log`
+- **Dry-run**:
 
 ```bash
 /root/Automation/openclaw/session_maintenance/run_rotate_sessions.sh \
   --agent <agent-id> \
   --key-prefix 'agent:<agent-id>:telegram:' \
-  --threshold 50000 \
+  --threshold 70000 \
   --dry-run
 ```
 
-## Chạy thật
-
-```bash
-/root/Automation/openclaw/session_maintenance/run_rotate_sessions.sh
-```
-
-Mặc định script kiểm tra mọi session Telegram của `quanlychitieugd` và xoay ở `50.000` token. Session được cập nhật trong `3` phút gần nhất được bỏ qua để tránh can thiệp lượt đang chạy.
-
-Reset dùng Gateway RPC `sessions.reset` không kèm reason tùy biến để tương thích schema Gateway hiện hành, không gửi tin Telegram. OpenClaw giữ transcript cũ dưới dạng `*.jsonl.reset.<timestamp>` theo cơ chế archive của runtime.
-
-## Lịch
-
-Cron production chạy mỗi 5 phút:
+- **Chạy thật / Cron mẫu (mỗi 5 phút)**:
 
 ```cron
-*/5 * * * * /root/Automation/openclaw/session_maintenance/run_rotate_sessions.sh --threshold 50000 >> /root/Automation/openclaw/session_maintenance/logs/rotate_sessions.log 2>&1
+2-57/5 * * * * /root/Automation/openclaw/session_maintenance/run_rotate_sessions.sh --agent <agent-id> --key-prefix 'agent:<agent-id>:telegram:' --threshold 60000 >> /root/Automation/openclaw/session_maintenance/logs/rotate_sessions_<agent-id>.log 2>&1
 ```
-
-## Input và output
-
-- Input: session metadata do `openclaw sessions --agent ... --json` trả về.
-- Điều kiện: key khớp prefix Telegram của agent, `totalTokens` đạt ngưỡng và session không nằm trong cửa sổ hoạt động.
-- Output: log tổng số session, số candidate, số reset hoặc skip; không ghi nội dung hội thoại.
-- Transcript archive: do OpenClaw tự giữ trong session directory.
-
-## Kiểm tra và rerun
-
-```bash
-openclaw config validate
-/root/Automation/openclaw/session_maintenance/run_rotate_sessions.sh --dry-run
-openclaw sessions --agent quanlychitieugd --json --limit all
-```
-
-Rerun an toàn vì session vừa reset sẽ có token thấp và không đạt ngưỡng. Nếu reset lỗi, kiểm tra `openclaw-gateway.service` và chạy lại dry-run trước khi chạy thật.
-
-## Quy tắc an toàn
-
-- Không in, sao chép hoặc ghi bot token, API key, cookie, mật khẩu, private key hay nội dung `.env`.
-- Không reset session đang hoạt động trong cửa sổ bảo vệ.
-- Không ghép session theo chat ID nếu thiếu agent/account; dùng full agent/channel session-key prefix.
-- Backup `openclaw.json`, session store và crontab trước khi bật lịch production.
-- Không gửi tin Telegram thử thật trong quá trình kiểm tra.
-
 
 ---
 
-## Xoay tự động ngưỡng 70.000 token cho Docker Member VPS (OpenClaw >= 2026.10.6)
+## 3. Quy tắc an toàn bắt buộc
 
-- Runner trên host: `/root/Automation/watchdog/shared_self_healing/scripts/rotate_member_sessions_70k.py`, `rotate_zalo_sessions_70k.py` và `rotate_sessions_70k_handoff_zalo_telegram.py` (đăng ký trong `project_config.json` dưới dạng `member_<label>_sessions`).
-- Trên **OpenClaw `2026.10.6+`**, `sessions.reset` giữ nguyên `sessionId` và đặt ranh giới reset (`lifecycleRevision` mới, token tươi về `0`): dùng `--reset-receipt-mode reset-boundary` (hoặc `auto`).
-- Trần cắt khẩn cấp chống vòng lặp ping-pong: `--force-threshold` (mặc định `180000` tokens, đặt `0` nếu muốn tắt). Ở ngưỡng thường `70000` tokens, runner vẫn đợi phiên nghỉ đủ `--active-window-seconds` (`180` giây); nhưng khi `totalTokens` tươi vượt `180000` tokens (trước bậc giá x2 `272K` của Codex), runner ưu tiên buộc `sessions.reset` ngay lập tức (kể cả khi phiên đang trong cửa sổ hoạt động) và vẫn bảo toàn điều kiện fail-closed đối với phiên archived/incognito/stale.
-- Xem đầy đủ lệnh dry-run, đăng ký watchdog và kiểm tra tại `references/member-telegram-70k-rotation.md`.
+- Không in, sao chép hoặc ghi bot token, API key, cookie, mật khẩu, private key, nội dung `.env`, full `sessionId` hay nội dung chat thật vào log/báo cáo.
+- Không hạ ngưỡng nghỉ `--idle-seconds` xuống dưới `180` giây cho mốc xoay thường `70.000` tokens.
+- Không xóa file JSONL transcript hoặc sửa trực tiếp dòng dữ liệu trong `openclaw.sqlite`; chỉ dùng RPC `sessions.reset` chính thức.
+- Không gửi tin nhắn Zalo/Telegram thử thật trong quá trình kiểm tra.
+- Luôn backup trước khi sửa cron/registry và cập nhật nhật ký vận hành sau khi triển khai production.

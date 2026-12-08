@@ -4,12 +4,11 @@
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 import unittest
-import subprocess
+from unittest.mock import patch
 
 
-path = Path(__file__).with_name("rotate_zalo_sessions.py")
+path = Path(__file__).with_name("rotate_sessions.py")
 spec = importlib.util.spec_from_file_location("rotation", path)
 rotation = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rotation)
@@ -22,11 +21,19 @@ install_spec.loader.exec_module(installer)
 
 def args(**kwargs):
     values = dict(
-        container="user-avata", member_home="/root", force=False,
-        runtime_name="rotate_zalo_sessions_70k.py", reset_receipt_mode=None,
-        handoff_dir=None, workspace_dir=None, no_auto_features=False,
-        runtime_name_explicit=False, receipt_mode_explicit=False,
-        handoff_dir_explicit=False, workspace_dir_explicit=False,
+        container="user-avata",
+        member_home="/root",
+        force=False,
+        force_threshold=180000,
+        runtime_name="rotate_sessions_70k.py",
+        reset_receipt_mode=None,
+        handoff_dir=None,
+        workspace_dir=None,
+        no_auto_features=False,
+        runtime_name_explicit=False,
+        receipt_mode_explicit=False,
+        handoff_dir_explicit=False,
+        workspace_dir_explicit=False,
         member_data_dir=Path("/data/member/root"),
     )
     values.update(kwargs)
@@ -145,7 +152,7 @@ class InstallerAdaptTests(unittest.TestCase):
             "full_path": True, "receipt_mode": "auto",
         })
         self.assertEqual(kind, "full")
-        self.assertEqual(target.runtime_name, "rotate_zalo_sessions_70k_handoff.py")
+        self.assertEqual(target.runtime_name, "rotate_sessions_70k_handoff.py")
         self.assertEqual(target.reset_receipt_mode, "auto")
         self.assertEqual(target.handoff_dir, Path("/data/member/root/.openclaw/workspace/memory"))
         self.assertEqual(target.workspace_dir, Path("/data/member/root/.openclaw/workspace"))
@@ -156,17 +163,21 @@ class InstallerAdaptTests(unittest.TestCase):
             "full_path": False, "receipt_mode": "auto",
         })
         self.assertEqual(kind, "compat")
-        self.assertEqual(target.runtime_name, "rotate_zalo_sessions_70k.py")
+        self.assertEqual(target.runtime_name, "rotate_sessions_70k.py")
         self.assertIsNone(target.reset_receipt_mode)
         self.assertIsNone(target.handoff_dir)
         self.assertIsNone(target.workspace_dir)
 
     def test_explicit_flags_are_kept(self):
         target = args(
-            runtime_name_explicit=True, receipt_mode_explicit=True,
-            handoff_dir_explicit=True, workspace_dir_explicit=True,
-            runtime_name="custom_runner.py", reset_receipt_mode="new-session-id",
-            handoff_dir=Path("/custom/memory"), workspace_dir=Path("/custom/ws"),
+            runtime_name_explicit=True,
+            receipt_mode_explicit=True,
+            handoff_dir_explicit=True,
+            workspace_dir_explicit=True,
+            runtime_name="custom_runner.py",
+            reset_receipt_mode="new-session-id",
+            handoff_dir=Path("/custom/memory"),
+            workspace_dir=Path("/custom/ws"),
         )
         installer.apply_detected_features(target, {"full_path": True, "receipt_mode": "auto"})
         self.assertEqual(target.runtime_name, "custom_runner.py")
@@ -178,7 +189,7 @@ class InstallerAdaptTests(unittest.TestCase):
         target = args(no_auto_features=True)
         kind = installer.apply_detected_features(target, {"full_path": True, "receipt_mode": "auto"})
         self.assertEqual(kind, "compat")
-        self.assertEqual(target.runtime_name, "rotate_zalo_sessions_70k.py")
+        self.assertEqual(target.runtime_name, "rotate_sessions_70k.py")
         self.assertIsNone(target.handoff_dir)
 
     def test_runtime_options_include_force(self):

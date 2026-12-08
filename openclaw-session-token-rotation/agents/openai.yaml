@@ -1,0 +1,4 @@
+interface:
+  display_name: "OpenClaw tự xoay context 70k (Zalo & Telegram)"
+  short_description: "Tự động xoay session 70k an toàn cho Zalo, Telegram hoặc cả 2 kênh"
+  default_prompt: "Use $openclaw-session-token-rotation to inspect, install, or upgrade safe 70000-token session rotation for Zalo, Telegram, or both channels on an OpenClaw Docker member (or host). Verify mount/HOME and configured channels, run dry-run first, and apply only to authorized targets."

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Reset idle Zalo sessions after a bounded token threshold."""
+"""Reset idle Zalo and/or Telegram OpenClaw sessions after a bounded token threshold."""
 
 import argparse
+from datetime import datetime, timezone
 import fcntl
 import hashlib
 import json
@@ -13,15 +14,35 @@ import shlex
 import subprocess
 import tempfile
 import time
-from datetime import datetime, timezone
+
+
+CHANNEL_MAP = {
+    "zalo": ("zalouser",),
+    "telegram": ("telegram",),
+    "both": ("zalouser", "telegram"),
+}
+
+
+def prefixes_for_channels(agent, channels):
+    return [f"agent:{agent}:{channel}:" for channel in CHANNEL_MAP[channels]]
 
 
 def parse_args():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--container", required=True)
     parser.add_argument("--member-home", required=True)
     parser.add_argument("--agent", default="main")
-    parser.add_argument("--key-prefix")
+    parser.add_argument(
+        "--channels",
+        choices=("both", "zalo", "telegram"),
+        help="Convenience selector for Zalo, Telegram, or both when --key-prefix is not given.",
+    )
+    parser.add_argument(
+        "--key-prefix",
+        action="append",
+        dest="key_prefixes",
+        help="Repeatable. Allowed: agent:<agent>:zalouser: and agent:<agent>:telegram:. Defaults to both.",
+    )
     parser.add_argument("--threshold", type=int, default=70000)
     parser.add_argument(
         "--force-threshold",
@@ -37,14 +58,20 @@ def parse_args():
         choices=("auto", "new-session-id", "reset-boundary"),
         default="auto",
         help="Receipt proof after sessions.reset. Older 2026.9.9+ builds return a new sessionId; 2026.10.6+ keeps "
-             "the sessionId and changes lifecycleRevision with zeroed fresh counters. 'auto' (default) accepts either "
-             "proof and is selected by runtime detection.",
+             "the sessionId and changes lifecycleRevision with zeroed fresh counters. 'auto' (default) accepts either proof.",
     )
-    parser.add_argument("--handoff-dir", type=Path,
-                        help="Host directory (inside the member workspace, e.g. <data>/.openclaw/workspace/memory) "
-                             "where a short handoff note is written before each reset. Omit to disable.")
-    parser.add_argument("--handoff-messages", type=int, default=40,
-                        help="How many most recent transcript messages to read for the handoff note.")
+    parser.add_argument(
+        "--handoff-dir",
+        type=Path,
+        help="Host directory (inside the member workspace, e.g. <data>/.openclaw/workspace/memory) "
+             "where a short handoff note is written before each reset. Omit to disable.",
+    )
+    parser.add_argument(
+        "--handoff-messages",
+        type=int,
+        default=40,
+        help="How many most recent transcript messages to read for the handoff note.",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument(
         "--force",
@@ -54,12 +81,23 @@ def parse_args():
     args = parser.parse_args()
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", args.agent):
         parser.error("invalid agent")
-    if args.key_prefix is None:
-        args.key_prefix = f"agent:{args.agent}:zalouser:"
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", args.container):
         parser.error("invalid container")
-    if args.key_prefix != f"agent:{args.agent}:zalouser:":
-        parser.error("only this agent's Zalo prefix is allowed")
+    if args.channels and args.key_prefixes:
+        parser.error("use either --channels or --key-prefix, not both")
+    if not args.key_prefixes:
+        args.key_prefixes = prefixes_for_channels(args.agent, args.channels or "both")
+    allowed = set(prefixes_for_channels(args.agent, "both"))
+    seen = set()
+    prefixes = []
+    for prefix in args.key_prefixes:
+        if prefix not in allowed:
+            parser.error("only this agent's zalouser or telegram prefixes are allowed")
+        if prefix not in seen:
+            seen.add(prefix)
+            prefixes.append(prefix)
+    args.key_prefixes = prefixes
+    args.key_prefix = prefixes[0]
     if args.threshold <= 0 or args.active_window_seconds < 180 or args.max_resets_per_run < 1:
         parser.error("positive threshold, idle >= 180 seconds and positive reset limit required")
     if args.force_threshold < 0 or (args.force_threshold > 0 and args.force_threshold < args.threshold):
@@ -178,9 +216,9 @@ def detect_openclaw(args):
     version, raw = read_openclaw_version(args)
     features = probe_openclaw_features(args, version)
     require_openclaw_support(args, version, raw, features)
-    label = format_openclaw_version(version) if version else "unknown"
+    label_ver = format_openclaw_version(version) if version else "unknown"
     print(
-        f"openclaw_version={label} min=2026.9.9 "
+        f"openclaw_version={label_ver} min=2026.9.9 "
         f"expectedSessionId={feature_flag(features.get('expected_session_id'))} "
         f"reset_boundary={feature_flag(features.get('reset_boundary'))} "
         f"path={'full' if features.get('full_path') else 'compat'} "
@@ -236,7 +274,11 @@ def numeric(value):
 
 
 def active(session):
-    return session.get("hasActiveRun") is True or bool(session.get("activeRunIds")) or str(session.get("status", "")).lower() in {"queued", "running", "processing", "starting", "waiting"}
+    return (
+        session.get("hasActiveRun") is True
+        or bool(session.get("activeRunIds"))
+        or str(session.get("status", "")).lower() in {"queued", "running", "processing", "starting", "waiting"}
+    )
 
 
 DEFAULT_FORCE_THRESHOLD = 180000
@@ -250,10 +292,21 @@ def is_force_candidate(session, args):
     return tokens is not None and tokens >= force_threshold
 
 
+def active_prefixes(args):
+    prefixes = getattr(args, "key_prefixes", None)
+    if prefixes:
+        return list(prefixes)
+    single = getattr(args, "key_prefix", None)
+    if single:
+        return [single]
+    return prefixes_for_channels(getattr(args, "agent", "main"), "both")
+
+
 def candidate(session, args, now_ms):
     key = session.get("key")
     tokens = numeric(session.get("totalTokens"))
-    if not isinstance(key, str) or not key.startswith(args.key_prefix) or tokens is None or tokens < args.threshold:
+    prefixes = active_prefixes(args)
+    if not isinstance(key, str) or not any(key.startswith(prefix) for prefix in prefixes) or tokens is None or tokens < args.threshold:
         return False
     if session.get("totalTokensFresh") is not True or session.get("archived") is True or session.get("incognito") is True:
         return False
@@ -348,8 +401,15 @@ def build_handoff(session, messages, now):
             users.append(f"- [{when} UTC] {shorten(who, 40)}: {shorten(text, 300)}")
         elif message.get("role") == "assistant" and text and text.strip() != "NO_REPLY":
             bots.append(shorten(text, 700))
-    last_visible = next((m for m in reversed(messages) if m.get("role") in ("user", "assistant") and message_text(m).strip()
-                         and message_text(m).strip() != "NO_REPLY"), None)
+    last_visible = next(
+        (
+            m for m in reversed(messages)
+            if m.get("role") in ("user", "assistant")
+            and message_text(m).strip()
+            and message_text(m).strip() != "NO_REPLY"
+        ),
+        None,
+    )
     unanswered = bool(last_visible and last_visible.get("role") == "user")
     promised = bool(bots and STALL_PATTERN.search(bots[-1]))
     status = []
@@ -403,6 +463,9 @@ def write_handoff(args, session, dry_run):
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
                 handle.write(text)
             os.chmod(name, 0o600)
+            if os.geteuid() == 0:
+                parent_stat = args.handoff_dir.stat()
+                os.chown(name, parent_stat.st_uid, parent_stat.st_gid)
             os.replace(name, target)
         finally:
             if os.path.exists(name):
@@ -418,8 +481,13 @@ def rotate(args):
     now_ms = int(time.time() * 1000)
     candidates = [session for session in sessions if candidate(session, args, now_ms)]
     candidates.sort(key=lambda s: (0 if is_force_candidate(s, args) else 1, -(numeric(s.get("totalTokens")) or 0)))
+    prefixes = ",".join(active_prefixes(args))
     force_cap = getattr(args, "force_threshold", DEFAULT_FORCE_THRESHOLD)
-    print(f"scan member={args.container} prefix={args.key_prefix} threshold={args.threshold} force_threshold={force_cap} sessions={len(sessions)} candidates={len(candidates)} dry_run={str(args.dry_run).lower()}")
+    print(
+        f"scan member={args.container} prefix={prefixes} threshold={args.threshold} "
+        f"force_threshold={force_cap} sessions={len(sessions)} candidates={len(candidates)} "
+        f"dry_run={str(args.dry_run).lower()}"
+    )
     reset_count = 0
     seen = set()
     for session in candidates:
@@ -456,10 +524,10 @@ def main():
     if args.dry_run:
         return rotate(args)
     os.umask(0o077)
-    scope = f"{args.container}:{args.agent}:{args.key_prefix}"
+    scope = f"{args.container}:{args.agent}:{','.join(active_prefixes(args))}"
     digest = hashlib.sha256(scope.encode()).hexdigest()[:20]
     args.state_dir.mkdir(parents=True, exist_ok=True)
-    with (args.state_dir / f"zalo_rotation_{digest}.lock").open("a") as handle:
+    with (args.state_dir / f"session_rotation_{digest}.lock").open("a") as handle:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
