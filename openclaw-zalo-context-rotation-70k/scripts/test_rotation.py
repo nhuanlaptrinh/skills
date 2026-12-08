@@ -92,4 +92,13 @@ with tempfile.TemporaryDirectory() as directory:
         return fake_rpc(a, method, params)
     with patch.object(rotation, "list_sessions", side_effect=[[prev], [prev]]), patch.object(rotation, "run_rpc", side_effect=failing_rpc):
         assert rotation.rotate(args) == 0
-print("rotation_fixtures=11_passed handoff_and_receipt_fixtures_passed")
+
+# --- 180k emergency force-threshold cap overrides active/idle window but still protects stale/archived
+runaway = dict(base, totalTokens=185000, hasActiveRun=True, activeRunIds=["run-loop"], status="running", updatedAt=999000)
+assert rotation.candidate(runaway, args, 1000000)
+assert not rotation.candidate(dict(runaway, totalTokensFresh=False), args, 1000000)
+assert not rotation.candidate(dict(runaway, archived=True), args, 1000000)
+args.force_threshold = 0
+assert not rotation.candidate(runaway, args, 1000000)
+args.force_threshold = 180000
+print("rotation_fixtures=15_passed handoff_and_receipt_fixtures_passed")

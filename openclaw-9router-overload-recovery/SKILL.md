@@ -132,5 +132,6 @@ After an important change, update `/root/_Second_AI_Brain/06_Nhat_Ky_Thay_Doi.md
 
 - Reliable proxy mặc định và user unit dùng `REQUEST_TIMEOUT_MS=300000` (300 giây) để không cắt sớm tác vụ PDF/tài liệu nặng.
 - Nguồn cấu hình: `/root/Automation/9router/reliable_chat_proxy/server.mjs` và `/root/Automation/9router/reliable_chat_proxy/openclaw-9router-reliable-proxy.service`; user unit active nằm tại `/root/.config/systemd/user/openclaw-9router-reliable-proxy.service`.
+- Unit dùng `Wants=9router.service` và `WantedBy=default.target 9router.service` (cập nhật `2026-12-04`) để khi `9router.service` dừng tạm thời lúc bảo trì/VACUUM (`weekly_prune_usage_history.sh`) rồi bật lại, proxy không bị dừng theo và luôn tự động được kéo lên lại cùng `9router.service` (tránh lỗi `502 Bad Gateway` trên port `20129`).
 - Nginx `9router.anhlaptrinh.vn` giữ `proxy_read_timeout/proxy_send_timeout=3600s` và route qua `127.0.0.1:20129`.
 - Khi thay đổi timeout, backup user unit, source unit, `server.mjs`, 9Router SQLite và OpenClaw config; chạy `npm test`, `node --check`, `systemd-analyze --user verify`, restart riêng proxy rồi kiểm tra `/health`.

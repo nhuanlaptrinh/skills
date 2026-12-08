@@ -11,6 +11,7 @@ Use this skill when a user wants to reuse the custom Codex API configuration on 
 
 - Provider: `codex-router`
 - Base URL: `https://codex.anhlaptrinh.vn/v1`
+- Fallback Base URL (Cloudflare-proxied, use when a client ISP cannot connect directly to `187.127.177.163:443`): `https://api-codex.anhlaptrinh.vn/v1`
 - API mode: `openai-completions`
 - Token Codex API IDs: `gpt-6.2-sol` (default), `GPT-6.1-terra`, `gpt-6.2-astra`
 - Default reference: `codex-router/gpt-6.2-sol`

@@ -23,6 +23,12 @@ def parse_args():
     parser.add_argument("--agent", default="main")
     parser.add_argument("--key-prefix")
     parser.add_argument("--threshold", type=int, default=70000)
+    parser.add_argument(
+        "--force-threshold",
+        type=int,
+        default=180000,
+        help="Hard token cap (default 180000, 0 to disable) that forces immediate reset even when active or within active-window-seconds.",
+    )
     parser.add_argument("--active-window-seconds", type=int, default=180)
     parser.add_argument("--state-dir", type=Path, default=Path("/root/Automation/watchdog/shared_self_healing/state"))
     parser.add_argument("--max-resets-per-run", type=int, default=1)
@@ -56,6 +62,8 @@ def parse_args():
         parser.error("only this agent's Zalo prefix is allowed")
     if args.threshold <= 0 or args.active_window_seconds < 180 or args.max_resets_per_run < 1:
         parser.error("positive threshold, idle >= 180 seconds and positive reset limit required")
+    if args.force_threshold < 0 or (args.force_threshold > 0 and args.force_threshold < args.threshold):
+        parser.error("force-threshold must be 0 or >= threshold")
     if not args.state_dir.is_absolute() or not Path(args.member_home).is_absolute():
         parser.error("HOME and state directory must be absolute")
     if args.handoff_dir is not None and not args.handoff_dir.is_absolute():
@@ -231,16 +239,31 @@ def active(session):
     return session.get("hasActiveRun") is True or bool(session.get("activeRunIds")) or str(session.get("status", "")).lower() in {"queued", "running", "processing", "starting", "waiting"}
 
 
+DEFAULT_FORCE_THRESHOLD = 180000
+
+
+def is_force_candidate(session, args):
+    force_threshold = getattr(args, "force_threshold", DEFAULT_FORCE_THRESHOLD)
+    if force_threshold is None or force_threshold <= 0:
+        return False
+    tokens = numeric(session.get("totalTokens"))
+    return tokens is not None and tokens >= force_threshold
+
+
 def candidate(session, args, now_ms):
     key = session.get("key")
     tokens = numeric(session.get("totalTokens"))
     if not isinstance(key, str) or not key.startswith(args.key_prefix) or tokens is None or tokens < args.threshold:
         return False
-    if active(session) or session.get("hasActiveRun") is not False or session.get("activeRunIds") != []:
-        return False
     if session.get("totalTokensFresh") is not True or session.get("archived") is True or session.get("incognito") is True:
         return False
-    if not session.get("sessionId") or str(session.get("status", "")).lower() not in {"done", "completed", "succeeded", "failed", "aborted", "cancelled", "idle"}:
+    if not session.get("sessionId"):
+        return False
+    if is_force_candidate(session, args):
+        return True
+    if active(session) or session.get("hasActiveRun") is not False or session.get("activeRunIds") != []:
+        return False
+    if str(session.get("status", "")).lower() not in {"done", "completed", "succeeded", "failed", "aborted", "cancelled", "idle"}:
         return False
     timestamps = [numeric(session.get(field)) for field in ("updatedAt", "lastActivityAt", "lastInteractionAt")]
     updated = max((value for value in timestamps if value is not None), default=None)
@@ -394,7 +417,9 @@ def rotate(args):
     sessions = list_sessions(args)
     now_ms = int(time.time() * 1000)
     candidates = [session for session in sessions if candidate(session, args, now_ms)]
-    print(f"scan member={args.container} prefix={args.key_prefix} threshold={args.threshold} sessions={len(sessions)} candidates={len(candidates)} dry_run={str(args.dry_run).lower()}")
+    candidates.sort(key=lambda s: (0 if is_force_candidate(s, args) else 1, -(numeric(s.get("totalTokens")) or 0)))
+    force_cap = getattr(args, "force_threshold", DEFAULT_FORCE_THRESHOLD)
+    print(f"scan member={args.container} prefix={args.key_prefix} threshold={args.threshold} force_threshold={force_cap} sessions={len(sessions)} candidates={len(candidates)} dry_run={str(args.dry_run).lower()}")
     reset_count = 0
     seen = set()
     for session in candidates:
@@ -402,8 +427,9 @@ def rotate(args):
             continue
         seen.add(session["sessionId"])
         key = session["key"]
+        forced = is_force_candidate(session, args)
         if args.dry_run:
-            print(f"would_reset session={label(key)} tokens={numeric(session.get('totalTokens'))}")
+            print(f"would_reset session={label(key)} tokens={numeric(session.get('totalTokens'))}{' mode=force' if forced else ''}")
             write_handoff(args, session, True)
             continue
         if reset_count >= args.max_resets_per_run:
@@ -418,7 +444,8 @@ def rotate(args):
         if not verify_reset_receipt(response, key, current, rpc_started_ms, args.reset_receipt_mode):
             raise RuntimeError("Gateway reset receipt did not confirm session reset")
         reset_count += 1
-        print(f"reset_ok session={label(key)} tokens={numeric(current.get('totalTokens'))}")
+        cur_forced = is_force_candidate(current, args)
+        print(f"reset_ok session={label(key)} tokens={numeric(current.get('totalTokens'))}{' mode=force' if cur_forced else ''}")
     print(f"summary reset={reset_count} candidates={len(candidates)}")
     return 0
 

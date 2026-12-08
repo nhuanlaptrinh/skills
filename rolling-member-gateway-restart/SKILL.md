@@ -23,15 +23,17 @@ workspace, transcript hoặc `.env`.
 
 ## Schedule
 
-Cron runs daily at `20:50 UTC` (`03:50 Asia/Ho_Chi_Minh`). The script allows
-the maintenance only on the anchored local dates 19/11/2026, 22/11, 25/11,
-28/11, 01/12, and every three days thereafter. This avoids the day-of-month
-reset that `*/3` would have at some month boundaries.
+Cron runs daily at `20:50 UTC` (`03:50 Asia/Ho_Chi_Minh`). Updated on `2026-12-04`
+from a 72-hour (3-day) cadence to a **24-hour (daily)** cadence starting from
+the anchored local date `19/11/2026` (`state/last_run.json` prevents duplicate
+runs on the same local date), because active member Gateways can re-accumulate
+700–1,023 MiB of cgroup swap within ~20 hours. Only members currently at or
+above 700 MiB swap are restarted; low-swap or active members are skipped.
 
 The current scheduled entry is:
 
 ```cron
-# rolling_member_gateway_restart: every 3 days at 03:50 Asia/Ho_Chi_Minh
+# rolling_member_gateway_restart: daily at 03:50 Asia/Ho_Chi_Minh
 50 20 * * * /usr/bin/env XDG_RUNTIME_DIR=/run/user/0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus /usr/bin/python3 /root/Automation/watchdog/rolling_member_restart/rolling_member_gateway_restart.py --scheduled >> /root/Automation/watchdog/rolling_member_restart/cron.log 2>&1
 ```
 
@@ -81,7 +83,9 @@ unlinked Zalo account is not reported healthy. No real Telegram or Zalo
 message is sent. The batch starts only between 03:50 and 04:05 local time on
 an eligible date and starts no further member after 90 minutes.
 
-The 12-member allowlist is explicit in `MEMBERS`; it excludes the invoice
+The 14-member allowlist is explicit in `MEMBERS` (updated on `2026-12-07` to
+include `user-qnvuong` (`/home/qnvuong`) and `user-doquyet` (`/home/doquyet`)
+alongside the original 12 active high-swap members); it excludes the invoice
 application member `phukiengiakho`, stopped members, the host Gateway,
 9Router/proxy, websites and future members. At runtime, even an allowed
 member is selected only if it is running and still has at least 700 MiB swap.

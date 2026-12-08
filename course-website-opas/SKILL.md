@@ -9,7 +9,7 @@ description: Vận hành, kiểm tra và triển khai website khóa học OPAS t
 
 - Project: `/root/Apps/course_websites/10Web_BH/37_domain_opas`.
 - Website: `https://opas.anhlaptrinh.vn/`.
-- Tên chương trình: **TẠO NHÂN VIÊN AI NHƯ NGƯỜI THẬT – BIẾT SỬ DỤNG MÁY TÍNH, TỰ LÀM VIỆC!**.
+- Tên chương trình: **TẠO TRỢ LÝ AI NHƯ NGƯỜI THẬT – BIẾT SỬ DỤNG MÁY TÍNH, TỰ LÀM VIỆC**.
 - Nguồn copy: `/root/Apps/course_websites/10Web_BH/03_domain_oplw`; không sửa bản gốc khi vận hành OPAS.
 - Container `opas-django`, port `127.0.0.1:8023 -> 8000`.
 - Nginx: `/etc/nginx/sites-available/opas.anhlaptrinh.vn`; HTTPS Let's Encrypt, Certbot tự gia hạn.
@@ -22,14 +22,14 @@ Dùng để kiểm tra website OPAS, sửa template `trolyai/templates/trolyai/i
 
 ## Nhận diện và nội dung đầu trang
 
-- Từ 2026-10-15, dùng tên khóa hiện hành ở phần phạm vi cho title, H1, footer, đăng ký/thanh toán và chatbot; không khôi phục tên khóa cũ khi sửa nội dung khác.
+- Từ 2026-12-06, dùng tên khóa hiện hành **TẠO TRỢ LÝ AI NHƯ NGƯỜI THẬT – BIẾT SỬ DỤNG MÁY TÍNH, TỰ LÀM VIỆC** (H1 rút gọn: **TẠO TRỢ LÝ AI NHƯ NGƯỜI THẬT**, nút CTA lặp: **TẠO TRỢ LÝ A.I NGAY**) cho title, H1, trang phụ thanh toán, đăng ký/thanh toán và chatbot; không khôi phục tên khóa cũ “nhân viên AI” khi sửa nội dung khác.
 - Khối `#before-registration` nằm ngay sau hero và trước `#autonomous-ai`, luôn mở để người xem đọc ngay: khóa có thu phí từ năm 2020; cách học thực chiến, vướng đâu gỡ đó; cân nhắc sự phù hợp trước khi trả tiền.
 - Khi đổi tên, đồng bộ `COURSE_NAME` trong `trolyai/views.py`, tên trong template, `COURSE_TITLE` mặc định trong `trolyai/course_advisor.py`, dòng metadata không nhạy cảm `COURSE_TITLE` trong `.env`/`.env.example` và Markdown knowledge đang nạp. Chỉ sửa đúng metadata được yêu cầu, không in hoặc thay credential; phải recreate container để nạp env mới.
 - Giữ học phí, VAT, ưu đãi và chính sách hoàn tiền hiện hành; không thêm cam kết kết quả hoặc tự gửi thông báo thật.
 
 ## Định vị chương trình và vai trò công cụ
 
-- OPAS dạy tạo đội nhân viên AI, không phải khóa học chỉ về OpenClaw. Không dùng “chương trình OpenClaw” hoặc gọi OpenClaw là toàn bộ khóa học trong nội dung OPAS.
+- OPAS dạy tạo đội trợ lý AI, không phải khóa học chỉ về OpenClaw. Không dùng “chương trình OpenClaw” hoặc gọi OpenClaw là toàn bộ khóa học trong nội dung OPAS.
 - OpenClaw là một công cụ triển khai/vận hành; Antigravity như “giám đốc kỹ thuật” hỗ trợ học viên; Codex hoặc Claude làm “bộ não” cho trợ lý. Các vai trò là cách diễn giải công cụ, không phải nhân sự thật đi kèm khóa học.
 - Giữ khối `#tool-ecosystem` trong phần giới thiệu; đồng bộ vai trò trên hero/meta, Q&A, nội dung bài học, dữ liệu khóa trong JavaScript, prompt chatbot, Markdown và FAQ CSV/XLSX.
 - Không thay tên biến `OPENCLAW_BRIDGE_*`, URL kỹ thuật, mã project hoặc backend `oplw` chỉ vì chỉnh định vị nội dung. Đây không phải yêu cầu đổi cấu hình runtime, tài khoản AI hoặc model.

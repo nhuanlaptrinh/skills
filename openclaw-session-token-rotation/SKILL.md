@@ -82,6 +82,7 @@ Rerun an toàn vì session vừa reset sẽ có token thấp và không đạt n
 
 ## Xoay tự động ngưỡng 70.000 token cho Docker Member VPS (OpenClaw >= 2026.10.6)
 
-- Runner trên host: `/root/Automation/watchdog/shared_self_healing/scripts/rotate_member_sessions_70k.py` (đăng ký trong `project_config.json` dưới dạng `member_<label>_sessions`).
-- Trên **OpenClaw `2026.10.6+`**, `sessions.reset` giữ nguyên `sessionId` và đặt ranh giới reset (`lifecycleRevision` mới, token tươi về `0`): bắt buộc dùng `--reset-receipt-mode reset-boundary`.
+- Runner trên host: `/root/Automation/watchdog/shared_self_healing/scripts/rotate_member_sessions_70k.py`, `rotate_zalo_sessions_70k.py` và `rotate_sessions_70k_handoff_zalo_telegram.py` (đăng ký trong `project_config.json` dưới dạng `member_<label>_sessions`).
+- Trên **OpenClaw `2026.10.6+`**, `sessions.reset` giữ nguyên `sessionId` và đặt ranh giới reset (`lifecycleRevision` mới, token tươi về `0`): dùng `--reset-receipt-mode reset-boundary` (hoặc `auto`).
+- Trần cắt khẩn cấp chống vòng lặp ping-pong: `--force-threshold` (mặc định `180000` tokens, đặt `0` nếu muốn tắt). Ở ngưỡng thường `70000` tokens, runner vẫn đợi phiên nghỉ đủ `--active-window-seconds` (`180` giây); nhưng khi `totalTokens` tươi vượt `180000` tokens (trước bậc giá x2 `272K` của Codex), runner ưu tiên buộc `sessions.reset` ngay lập tức (kể cả khi phiên đang trong cửa sổ hoạt động) và vẫn bảo toàn điều kiện fail-closed đối với phiên archived/incognito/stale.
 - Xem đầy đủ lệnh dry-run, đăng ký watchdog và kiểm tra tại `references/member-telegram-70k-rotation.md`.

@@ -156,7 +156,14 @@ rules, not hard enforcement.
   group sessions, excludes Telegram and other agents.
 - Requires fresh numeric token usage, known terminal/idle status,
   `hasActiveRun=false`, empty `activeRunIds`, an existing session ID, no archive
-  or incognito flag, and at least three minutes since the latest activity.
+  or incognito flag, and at least three minutes since the latest activity for
+  ordinary `70000`-token resets.
+- Emergency runaway cap (`--force-threshold`, default `180000`, `0` to disable):
+  when fresh `totalTokens` reaches `180000` (before the `272K` 2x long-context
+  pricing tier), the runner prioritizes the session (`mode=force`) and dispatches
+  `sessions.reset` immediately without waiting for the 180-second idle window,
+  stopping group ping-pong loops while still failing closed on stale, archived,
+  incognito or missing-ID sessions.
 - Locks overlapping runs, re-lists immediately before mutation, and passes
   `expectedSessionId`. Verify the configured receipt proof; stop on errors.
 - Missing metadata, unknown status, partial/paginated listings, active turns,
