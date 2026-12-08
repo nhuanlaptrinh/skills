@@ -194,3 +194,15 @@ force QR login, or create duplicate Gateway processes.
 - Trước cài: chạy `node --test scripts/test_receipt.mjs` và `python3 -B scripts/test_deploy.py` trong skill `telegram-zalo-owner-login` (offline, không tạo QR/gửi tin). Sau cài: `openclaw plugins list --json` và `openclaw plugins inspect <id> --runtime --json` phải thấy `loaded`, tool `telegram_zalo_login_qr` và command `zaloqr`; có config/doctor sạch không đủ chứng minh plugin load.
 - Khi được phép apply runtime, backup từng file `<file>.bak-<timestamp>`, giữ watchdog lock đúng member rồi `openclaw plugins reload <id> --json`; `restartRequired=false` thì KHÔNG restart. Nếu `true` hoặc reload lỗi, dừng và hỏi owner, không tự restart gateway/container/service. Sửa kho skill/template không đồng nghĩa đã reload member; không chạy helper `--apply` có stop/start khi task cấm restart.
 - Probe `zalouser` mỗi **30 phút**, lệch phút giữa member; không tự đổi cron production. Không logout, tạo/gửi QR hay gửi tin Telegram/Zalo trong lượt sửa/kiểm thử offline; live test chỉ khi owner yêu cầu riêng.
+
+## Skill khuyến nghị cài cho VPS mới (OpenClaw + Zalo Personal)
+
+Cài lần lượt từng skill cho từng member, dry-run/check trước, áp dụng sau, có backup. Không restart gateway nếu skill không yêu cầu.
+
+| # | Skill | Mục đích | Restart? |
+|---|---|---|---|
+| 1 | `openclaw-zalo-text-delivery-guard` | Chia tin Zalo dài (≤1000 ký tự, `[n/m]`), gửi tuần tự, xác nhận biên nhận từng phần, lưu trạng thái gửi lỗi. | Chỉ khi code bundle thay đổi. |
+| 2 | `openclaw-zalouser-typing-fix` | Bot hiện "đang gõ..." khi trả lời Zalo. | Theo hướng dẫn của skill. |
+| 3 | `openclaw-session-token-rotation` | Tự xoay session Zalo/Telegram ở 70k token (trần ép 180k), ghi handoff note, chèn rule handoff + chống treo vào `AGENTS.md`. | Không. |
+| 4 | `openclaw-zalouser-dm-group-member` | Bot DM được thành viên group chưa kết bạn: lấy userId từ danh sách thành viên group (`openclaw directory groups members`) và gửi với `threadId` rõ ràng; không đặt tên người vào `profile`. Chỉ thêm khối hướng dẫn vào `AGENTS.md`. | Không. |
+| 5 | Zalo video allowlist (nhận video/ảnh từ `*.mdchat.me`, `*.zadn.vn`, `mediaMaxMb`) | **Chưa có skill riêng (gap).** Hiện là bản vá thủ công trên plugin `zalouser` (file `monitor-*.mjs`), sẽ mất khi plugin cập nhật. | Có, nếu vá plugin. |
