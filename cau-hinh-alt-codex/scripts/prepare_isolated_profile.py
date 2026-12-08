@@ -54,6 +54,10 @@ def main():
     lines = [
         "model_provider = " + json.dumps(args.provider),
         "model = " + json.dumps(args.model),
+        "model_context_window = 272000",
+        "model_auto_compact_token_limit = 180000",
+        "tool_output_token_limit = 10000",
+        "project_doc_max_bytes = 65536",
         'forced_login_method = "api"',
         'cli_auth_credentials_store = "file"',
         "",

@@ -1,6 +1,6 @@
 ---
 name: cau-hinh-alt-codex
-description: Configure Codex Extension/Codex CLI through ALT/9Router while isolating the vendor API credential, the customer ChatGPT session, and Antigravity extension updates. Use for Windows, Linux, macOS, VPS, model changes, profile provisioning, existing two-platform migrations, and auth/provider mix-ups.
+description: "Configure Codex Extension/Codex CLI through ALT/9Router while isolating the vendor API credential, customer ChatGPT session, and Antigravity extension updates, AND diagnose/prevent context window overflow (HTTP 400 input_too_large, context_length_exceeded, Failed to start sampling, prompt is too long, exceeding 500000/272000 tokens). Use for Windows, Linux, macOS, VPS, Remote-SSH, model changes, isolated CODEX_HOME profile provisioning, two-platform migrations, auth/provider mix-ups, and locking model_context_window / model_auto_compact_token_limit / tool_output_token_limit."
 ---
 
 # Isolated ALT Codex Configuration
@@ -65,6 +65,10 @@ Preserve unrelated keys in `CODEX_HOME/config.toml` and use a shape like this:
 ```toml
 model_provider = "router"
 model = "gpt-6.2-sol"
+model_context_window = 272000
+model_auto_compact_token_limit = 180000
+tool_output_token_limit = 10000
+project_doc_max_bytes = 65536
 forced_login_method = "api"
 cli_auth_credentials_store = "file"
 
@@ -156,12 +160,41 @@ Use the appropriate platform launcher for every Antigravity restart/update, and 
 
 Resolve `CODEX_HOME/config.toml` from the active profile; do not fall back to the default `.codex` when the extension is launched with an isolated profile.
 
+## Context Window Overflow Guard (Client, Isolated Profiles & Remote-SSH VPS)
+
+Use this integrated workflow whenever Codex Extension (Antigravity IDE / VS Code), Codex Desktop, or Codex CLI hits `[400]: ... [input_too_large] The prompt is too long for this model's context window` (`context_length_exceeded` / `Failed to start sampling`), or when auditing/locking context compaction thresholds across local clients, isolated `CODEX_HOME` profiles, and Remote-SSH servers.
+
+- **Why overflow happens**: Default catalogs (`models_cache.json`) set `effective_context_window_percent = 95` (`475k/500k` for `gpt-6.2-sol`/`GPT-6.1-terra`, `258.4k/272k` for `gpt-6.2-astra`) and evaluate prior-turn usage only. Sending high-resolution images or large tool outputs jumps past the hard ceiling before auto-compaction triggers. Note that Local IDE windows read the **client** `config.toml`, whereas **Remote-SSH** windows read `~/.codex/config.toml` (or `$CODEX_HOME/config.toml`) on the **VPS**.
+- **Top-level TOML rule**: `model_context_window`, `model_auto_compact_token_limit`, `tool_output_token_limit`, and `project_doc_max_bytes` MUST live at the **top of `config.toml` before any `[section]` header**. Always use `scripts/apply_codex_context_guard.py` (atomic write + TOML integrity verification + `config.toml.bak-*` backup); never use `echo >> config.toml`. New profiles provisioned by `prepare_isolated_profile.ps1` / `prepare_isolated_profile.py` include the `universal` guard by default.
+- **Unsticking a deadlocked `[400] input_too_large` thread**:
+  1. Do **not** type another message at the bottom of the overflowing thread.
+  2. Scroll to the message right before the first `[400]` error, choose **Edit / Revert** to trim the oversized turn, then send `/compact` (or start a **New Thread** pointing to the workspace files if the first turn itself exceeded the window).
+- **Guard presets**:
+  - `universal` *(default, recommended)*: `model_context_window = 272000`, `model_auto_compact_token_limit = 180000`, `tool_output_token_limit = 10000`, `project_doc_max_bytes = 65536` — safe across all Token Codex models (`gpt-6.2-sol`, `GPT-6.1-terra`, and `gpt-6.2-astra`).
+  - `high-500k`: `400000 / 240000 / 12000 / 65536` — use only when strictly pinned to $\ge 500\text{k}$ models (`gpt-6.2-sol` / `GPT-6.1-terra`).
+- **Commands** (always run `--dry-run` first unless direct application was requested; never touches `auth.json`, API keys, or `base_url`):
+  ```bash
+  # Target a specific isolated CODEX_HOME profile:
+  python3 "<skill-dir>/scripts/apply_codex_context_guard.py" --config "$CODEX_HOME/config.toml" --dry-run
+  python3 "<skill-dir>/scripts/apply_codex_context_guard.py" --config "$CODEX_HOME/config.toml" --apply
+
+  # Scan/apply across all OS users (.codex) AND all isolated profiles (codex-profiles/*/.codex) on Windows/macOS/Linux:
+  python3 "<skill-dir>/scripts/apply_codex_context_guard.py" --all-users --dry-run
+  python3 "<skill-dir>/scripts/apply_codex_context_guard.py" --all-users --apply
+
+  # Sync local client + one or more Remote-SSH VPS hosts simultaneously (no manual file copy needed):
+  python3 "<skill-dir>/scripts/apply_codex_context_guard.py" --include-local --ssh user@your-vps --all-users --dry-run
+  python3 "<skill-dir>/scripts/apply_codex_context_guard.py" --include-local --ssh user@your-vps --all-users --apply
+  ```
+- **Reload & verify**: Run **`Developer: Reload Window`** (`Ctrl+Shift+P` / `Cmd+Shift+P`) in both Local and Remote-SSH Antigravity/VS Code windows (or restart Codex Desktop/CLI), then re-run `--dry-run` to confirm `ĐÃ CHUẨN (KHÔNG ĐỔI)` (`"changed": false`). If reload triggers a writer-lock warning, clear stale `~/.codex/thread-writer-locks/` per `fix-codex-antigravity-extension`.
+- Full Vietnamese walkthrough: [Context Window Guard](references/context-window-guard.md). For self-hosted 9Router/OpenAI-compatible gateways needing HTTP `400` `input_too_large` -> `"code": "context_length_exceeded"` mapping: [Gateway Error Normalization](references/gateway-error-normalization.md).
+
 ## Validation After Install or Update
 
 Report completion only after checking:
 
 - Codex receives the persistent `CODEX_HOME`.
-- `config.toml` has the expected provider/model and `forced_login_method = "api"`.
+- `config.toml` has the expected provider/model, top-level context-window guard keys (`272000` / `180000` / `10000` / `65536` for `universal`), and `forced_login_method = "api"`.
 - Credential state is reported as set/missing without printing its value.
 - When requested, Codex desktop shows the customer's ChatGPT identity; browser ChatGPT remains unchanged.
 - The original shortcuts and Windows Search retain the Antigravity icon and launch the isolated profile; the application remains open after its launching terminal closes. Test each pinned or alternate entry point separately.

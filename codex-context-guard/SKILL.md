@@ -1,6 +1,6 @@
 ---
 name: codex-context-guard
-description: "Chẩn đoán, gỡ kẹt và cấu hình chống tràn cửa sổ ngữ cảnh (context window overflow, HTTP 400 input_too_large, context_length_exceeded, Failed to start sampling, The prompt is too long for this model's context window) cho OpenAI Codex Extension trong Antigravity IDE / VS Code, Codex Desktop và Codex CLI trên cả máy khách lẫn máy chủ (Windows, macOS, Linux, Remote-SSH). Dùng khi Codex bị kẹt lỗi vượt 500000 hoặc 272000 tokens, auto-compact không kịp nén khi gửi ảnh hoặc chạy nhiều tool, hoặc khi cần đồng bộ model_context_window, model_auto_compact_token_limit, tool_output_token_limit trên local và VPS."
+description: "Chẩn đoán, gỡ kẹt và cấu hình chống tràn cửa sổ ngữ cảnh (context window overflow, HTTP 400 input_too_large, context_length_exceeded, Failed to start sampling, The prompt is too long for this model's context window) cho mọi môi trường dùng Codex (Codex CLI độc lập trên server/terminal, Codex Desktop, automation/agent nền, hoặc OpenAI Codex Extension trong VS Code / Antigravity IDE) trên cả máy khách lẫn máy chủ (Windows, macOS, Linux, Remote-SSH). Dùng khi Codex bị kẹt lỗi vượt 500000 hoặc 272000 tokens, auto-compact không kịp nén khi gửi ảnh hoặc chạy nhiều tool, hoặc khi cần đồng bộ model_context_window, model_auto_compact_token_limit, tool_output_token_limit trên local và VPS kể cả khi không dùng Codex Extension."
 ---
 
 # Codex Context Guard (Client & Server — Windows / macOS / Linux)

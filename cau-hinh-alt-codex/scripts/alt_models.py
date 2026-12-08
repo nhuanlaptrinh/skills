@@ -11,7 +11,8 @@ ACCEPTED = ("gpt-6.2-sol", "GPT-6.1-terra", "gpt-6.2-astra")
 def is_token_codex(base_url):
     url = urlsplit(base_url)
     return (url.scheme == "https" and url.netloc.lower() in
-            ("codex.anhlaptrinh.vn", "codex.anhlaptrinh.vn:443")
+            ("codex.anhlaptrinh.vn", "codex.anhlaptrinh.vn:443",
+             "api-codex.anhlaptrinh.vn", "api-codex.anhlaptrinh.vn:443")
             and url.path.rstrip("/") == "/v1" and not url.query and not url.fragment)
 
 

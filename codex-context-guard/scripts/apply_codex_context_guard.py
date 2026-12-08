@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect and apply Codex context-window overflow guards across Windows, macOS, Linux, and SSH servers."""
+"""Inspect and apply Codex context-window overflow guards across Windows, macOS, Linux, isolated profiles, and SSH servers."""
 
 from __future__ import annotations
 
@@ -65,7 +65,7 @@ def default_codex_home() -> Path:
 
 
 def discover_user_configs() -> List[Path]:
-    """Discover existing .codex/config.toml paths across OS user directories."""
+    """Discover existing .codex/config.toml paths across OS user directories and isolated ALT Codex profiles."""
     candidates: List[Path] = []
     seen = set()
 
@@ -81,22 +81,56 @@ def discover_user_configs() -> List[Path]:
         except OSError:
             return
 
+    def add_isolated_profiles_under(state_parent: Path) -> None:
+        try:
+            if not state_parent.is_dir():
+                return
+            for prod_dir in sorted(state_parent.iterdir()):
+                profiles_dir = prod_dir / "codex-profiles"
+                if profiles_dir.is_dir():
+                    for prof in sorted(profiles_dir.iterdir()):
+                        add_codex_dir(prof / ".codex")
+        except OSError:
+            return
+
     add_codex_dir(default_codex_home(), require_existing_dir=False)
+
+    alt_root = os.environ.get("ALT_CODEX_PROFILE_ROOT", "").strip()
+    if alt_root:
+        try:
+            alt_root_path = Path(alt_root).expanduser()
+            if alt_root_path.is_dir():
+                for prof in sorted(alt_root_path.iterdir()):
+                    add_codex_dir(prof / ".codex")
+        except OSError:
+            pass
+
+    xdg_state = os.environ.get("XDG_STATE_HOME", "").strip()
+    if xdg_state:
+        add_isolated_profiles_under(Path(xdg_state).expanduser())
+
+    local_appdata = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_appdata:
+        add_isolated_profiles_under(Path(local_appdata).expanduser())
 
     sys_name = platform.system().lower()
     if sys_name == "linux":
         add_codex_dir(Path("/root/.codex"))
+        add_isolated_profiles_under(Path("/root/.local/state"))
         home_root = Path("/home")
         if home_root.is_dir():
             for child in sorted(home_root.iterdir()):
                 add_codex_dir(child / ".codex")
+                add_isolated_profiles_under(child / ".local/state")
     elif sys_name == "darwin":
         add_codex_dir(Path("/var/root/.codex"))
+        add_isolated_profiles_under(Path("/var/root/.local/state"))
         users_root = Path("/Users")
         if users_root.is_dir():
             for child in sorted(users_root.iterdir()):
                 if child.name.lower() != "shared":
                     add_codex_dir(child / ".codex")
+                    add_isolated_profiles_under(child / ".local/state")
     elif sys_name == "windows":
         users_root = Path(os.environ.get("SystemDrive", "C:") + "\\Users")
         if users_root.is_dir():
@@ -104,6 +138,7 @@ def discover_user_configs() -> List[Path]:
             for child in sorted(users_root.iterdir()):
                 if child.name.lower() not in skip:
                     add_codex_dir(child / ".codex")
+                    add_isolated_profiles_under(child / "AppData" / "Local")
 
     return candidates
 
@@ -455,7 +490,7 @@ def print_human_report(results: List[Dict[str, Any]]) -> None:
 
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Kiểm tra và áp dụng cấu hình chống tràn context window cho Codex trên Client & Server."
+        description="Kiểm tra và áp dụng cấu hình chống tràn context window cho Codex trên Client, Isolated Profile & Server."
     )
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument(
@@ -476,7 +511,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="Bộ ngưỡng chuẩn: 'universal' (272k/180k - an toàn cho mọi model Sol/Terra/Astra) hoặc 'high-500k' (400k/240k - chỉ cho model >=500k)",
     )
     parser.add_argument("--config", type=Path, help="Đường dẫn tới config.toml cụ thể (mặc định: $CODEX_HOME/config.toml hoặc ~/.codex/config.toml)")
-    parser.add_argument("--all-users", action="store_true", help="Quét và áp dụng cho mọi user đã có thư mục .codex trên máy (hữu ích trên máy chủ Linux/macOS/Windows)")
+    parser.add_argument("--all-users", action="store_true", help="Quét và áp dụng cho mọi user (.codex) và mọi isolated profile (codex-profiles/*/.codex) trên máy")
     parser.add_argument("--follow-symlinks", action="store_true", help="Cho phép cập nhật file đích thực nếu config.toml là symlink")
 
     parser.add_argument("--context-window", type=int, help="Ghi đè model_context_window")

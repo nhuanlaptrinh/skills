@@ -37,7 +37,7 @@ if (-not [Uri]::TryCreate($BaseUrl, [UriKind]::Absolute, [ref]$baseUri) -or $bas
     throw 'BaseUrl must be an absolute HTTP(S) URL without embedded credentials or control characters.'
 }
 
-if ($baseUri.Scheme -eq 'https' -and $baseUri.Host -eq 'codex.anhlaptrinh.vn' -and $baseUri.IsDefaultPort -and $baseUri.AbsolutePath.TrimEnd('/') -ceq '/v1' -and !$baseUri.Query -and !$baseUri.Fragment) {
+if ($baseUri.Scheme -eq 'https' -and $baseUri.Host -in @('codex.anhlaptrinh.vn', 'api-codex.anhlaptrinh.vn') -and $baseUri.IsDefaultPort -and $baseUri.AbsolutePath.TrimEnd('/') -ceq '/v1' -and !$baseUri.Query -and !$baseUri.Fragment) {
     $accepted = @('gpt-6.2-sol', 'GPT-6.1-terra', 'gpt-6.2-astra')
     if (!$PSBoundParameters.ContainsKey('Model')) {
         $Model = $accepted[0]
@@ -73,6 +73,10 @@ $envKeyLine = if ($EnvKey) { "`nenv_key = `"$EnvKey`"" } else { '' }
 $config = @"
 model_provider = "$ProviderName"
 model = "$Model"
+model_context_window = 272000
+model_auto_compact_token_limit = 180000
+tool_output_token_limit = 10000
+project_doc_max_bytes = 65536
 forced_login_method = "api"
 cli_auth_credentials_store = "file"
 
