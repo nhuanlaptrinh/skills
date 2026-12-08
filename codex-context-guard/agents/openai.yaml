@@ -1,4 +1,4 @@
 interface:
   display_name: "Codex Context Guard"
-  short_description: "Chống tràn context window 400 cho Codex Client & Server"
-  default_prompt: "Dùng $codex-context-guard để kiểm tra và khóa ngưỡng chống tràn context window cho Codex trên cả máy khách và máy chủ."
+  short_description: "Chống tràn context window 400 cho Codex Extension, Desktop, CLI & Server"
+  default_prompt: "Dùng $codex-context-guard để kiểm tra, gỡ kẹt và khóa ngưỡng chống tràn context window cho mọi môi trường Codex (Codex Extension, Codex Desktop, Codex CLI, isolated profile và máy chủ Remote-SSH/VPS)."
