@@ -72,6 +72,34 @@ def parse_args():
         default=40,
         help="How many most recent transcript messages to read for the handoff note.",
     )
+    parser.add_argument(
+        "--max-force-deferral-seconds",
+        type=int,
+        default=1800,
+        help="A busy session over --force-threshold is never reset; after it has been deferred this long the runner "
+             "logs force_deferral_exceeded every run so an operator can look (default 1800, alert only).",
+    )
+    parser.add_argument(
+        "--no-busy-probe",
+        action="store_true",
+        help="Skip the in-container SQLite probe for pending inputs / unsettled ingress events (gateway API signals only).",
+    )
+    parser.add_argument(
+        "--no-queue-repair",
+        action="store_true",
+        help="Do not dead-letter ingress events stuck behind a cancelled user-stop pending input (report only).",
+    )
+    parser.add_argument(
+        "--stuck-min-attempts",
+        type=int,
+        default=2,
+        help="Minimum failed redelivery attempts before a stuck ingress event is dead-lettered (default 2).",
+    )
+    parser.add_argument(
+        "--handoff-container-dir",
+        help="Absolute path INSIDE the container for handoff notes, written via docker exec (use instead of "
+             "--handoff-dir for members whose data dir lives inside the container / overlay).",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument(
         "--force",
@@ -108,6 +136,13 @@ def parse_args():
         parser.error("handoff directory must be absolute")
     if not 4 <= args.handoff_messages <= 200:
         parser.error("handoff-messages must be between 4 and 200")
+    if args.handoff_container_dir is not None:
+        if args.handoff_dir is not None:
+            parser.error("use either --handoff-dir or --handoff-container-dir, not both")
+        if not args.handoff_container_dir.startswith("/") or not re.fullmatch(r"[A-Za-z0-9_./-]+", args.handoff_container_dir):
+            parser.error("handoff-container-dir must be an absolute, plain path inside the container")
+    if args.max_force_deferral_seconds < 60 or args.stuck_min_attempts < 1:
+        parser.error("max-force-deferral-seconds >= 60 and stuck-min-attempts >= 1 required")
     return args
 
 
@@ -281,6 +316,178 @@ def active(session):
     )
 
 
+# --- Busy probe and stuck-queue repair (OpenClaw 2026.12.x SQLite schema) -------------------------------
+# Incident 2026-12-09 (VPS3 anhlaptrinhthu): a forced reset hit a Zalo DM session while a turn was running.
+# OpenClaw cancelled that turn's pending input with end_cause=user-stop, but the channel ingress event that
+# carried it stayed pending. user-stop inputs are not retryable, so every redelivery failed with
+# "Pending input idempotency key conflicts with the accepted input" and blocked every later message in the
+# lane. The runner therefore (1) never resets a session with an active run, non-terminal pending inputs or
+# unsettled ingress events, in idle and force mode alike, and (2) dead-letters such a stuck event the same
+# way OpenClaw's drain does after its retry limit (status=failed, failed_reason=retry-limit-exceeded).
+
+CONTAINER_DB_SCRIPT = r"""
+import json, os, sqlite3, sys, time
+p = json.loads(sys.argv[1])
+home = os.environ.get("HOME", "/root")
+state_db = os.path.join(home, ".openclaw/state/openclaw.sqlite")
+agent_db = os.path.join(home, ".openclaw/agents", p["agent"], "agent/openclaw-agent.sqlite")
+TERMINAL = ("cancelled", "consumed", "completed", "failed", "interrupted")
+def connect(path, write=False):
+    c = sqlite3.connect(path if write else "file:" + path + "?mode=ro", uri=not write, timeout=15)
+    c.execute("pragma busy_timeout=15000")
+    return c
+def has(c, table):
+    return c.execute("select 1 from sqlite_master where type='table' and name=?", (table,)).fetchone() is not None
+def lane(key):
+    parts = key.split(":")
+    return (parts[2], ":".join(parts[3:])) if len(parts) >= 5 else (None, None)
+if not (os.path.exists(state_db) and os.path.exists(agent_db)):
+    print(json.dumps({"ok": False, "reason": "db_missing"})); sys.exit(0)
+a = connect(agent_db)
+s = connect(state_db, write=p["mode"] == "repair" and p.get("apply") is True)
+if p["mode"] == "probe":
+    out = {}
+    for key in p["keys"]:
+        pending = ingress = 0
+        if has(a, "session_pending_inputs"):
+            q = "select count(*) from session_pending_inputs where session_key=? and state not in (%s)" % ",".join("?" * len(TERMINAL))
+            pending = a.execute(q, (key,) + TERMINAL).fetchone()[0]
+        channel, lane_key = lane(key)
+        if channel and has(s, "channel_ingress_events"):
+            ingress = s.execute(
+                "select count(*) from channel_ingress_events where channel_id=? and lane_key=? and status in ('pending','claimed')",
+                (channel, lane_key)).fetchone()[0]
+        out[key] = {"pending_inputs": pending, "ingress_unsettled": ingress}
+    print(json.dumps({"ok": True, "sessions": out})); sys.exit(0)
+found = []
+if has(a, "session_pending_inputs") and has(s, "channel_ingress_events"):
+    rows = a.execute(
+        "select session_key, message_json from session_pending_inputs "
+        "where state='cancelled' and end_cause='user-stop' and consumed_event_id is null").fetchall()
+    for key, raw in rows:
+        if not isinstance(key, str) or not any(key.startswith(x) for x in p["prefixes"]):
+            continue
+        try:
+            transport = json.loads(raw).get("__openclaw", {}).get("transport", {})
+        except (ValueError, AttributeError):
+            continue
+        mid, channel = transport.get("messageId"), transport.get("channel")
+        if not isinstance(mid, str) or not isinstance(channel, str) or lane(key)[0] != channel:
+            continue
+        event_id = mid.split(":")[0]
+        row = s.execute(
+            "select status, attempts, last_error, claim_token, lane_key from channel_ingress_events where channel_id=? and event_id=?",
+            (channel, event_id)).fetchone()
+        if not row or row[0] != "pending" or row[3] is not None or row[4] != lane(key)[1]:
+            continue
+        if row[2] != "turn-abandoned" or (row[1] or 0) < p["min_attempts"]:
+            continue
+        done = False
+        if p.get("apply") is True:
+            now = int(time.time() * 1000)
+            cur = s.execute(
+                "update channel_ingress_events set status='failed', failed_at=?, failed_reason='retry-limit-exceeded', "
+                "last_error=?, claim_token=NULL, claim_owner=NULL, claimed_at=NULL, updated_at=? "
+                "where channel_id=? and event_id=? and status='pending' and claim_token is null",
+                (now, "rotation-runner dead-letter: cancelled user-stop pending input blocks the lane", now, channel, event_id))
+            s.commit()
+            done = cur.rowcount == 1
+        found.append({"key": key, "event": event_id, "attempts": row[1], "repaired": done})
+print(json.dumps({"ok": True, "stuck": found}))
+"""
+
+
+def container_db(args, params, timeout=45):
+    """Run the bundled SQLite helper inside the member container. Returns parsed JSON or None when unavailable."""
+    payload = dict(params, agent=args.agent)
+    command = "python3 -c " + shlex.quote(CONTAINER_DB_SCRIPT) + " " + shlex.quote(json.dumps(payload, separators=(",", ":")))
+    try:
+        result = container_exec(args, command, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode:
+        return None
+    try:
+        data = json.loads((result.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return None
+    return data if isinstance(data, dict) and data.get("ok") is True else None
+
+
+def probe_busy(args, keys):
+    """Map session key -> {pending_inputs, ingress_unsettled}; None when the probe is disabled or unavailable."""
+    if getattr(args, "no_busy_probe", False) or not keys:
+        return None
+    data = container_db(args, {"mode": "probe", "keys": list(keys)})
+    sessions = data.get("sessions") if data else None
+    return sessions if isinstance(sessions, dict) else None
+
+
+def busy_reasons(session, probe):
+    reasons = []
+    if active(session) or session.get("hasActiveRun") is True or session.get("activeRunIds"):
+        reasons.append("active_run")
+    info = (probe or {}).get(session.get("key")) or {}
+    if numeric(info.get("pending_inputs")):
+        reasons.append(f"pending_inputs={numeric(info.get('pending_inputs'))}")
+    if numeric(info.get("ingress_unsettled")):
+        reasons.append(f"ingress_unsettled={numeric(info.get('ingress_unsettled'))}")
+    return reasons
+
+
+def repair_stuck_queue(args):
+    """Dead-letter ingress events that can never be delivered because their pending input was cancelled as user-stop."""
+    if getattr(args, "no_busy_probe", False):
+        return []
+    apply = not args.dry_run and not getattr(args, "no_queue_repair", False)
+    data = container_db(args, {
+        "mode": "repair",
+        "apply": apply,
+        "prefixes": active_prefixes(args),
+        "min_attempts": getattr(args, "stuck_min_attempts", 2),
+    })
+    if data is None:
+        print("queue_repair=unavailable")
+        return []
+    stuck = data.get("stuck") if isinstance(data.get("stuck"), list) else []
+    for item in stuck:
+        event = hashlib.sha256(str(item.get("event")).encode()).hexdigest()[:10]
+        verb = "queue_repair_ok" if item.get("repaired") else ("queue_repair_failed" if apply else "would_queue_repair")
+        print(f"{verb} session={label(str(item.get('key')))} event=#{event} attempts={numeric(item.get('attempts'))}")
+    return stuck
+
+
+def deferral_path(args):
+    digest = getattr(args, "scope_digest", None)
+    if not digest:
+        return None
+    return args.state_dir / f"session_rotation_deferrals_{digest}.json"
+
+
+def load_deferrals(args):
+    path = deferral_path(args)
+    if path is None or not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(k, str) and numeric(v) is not None} if isinstance(data, dict) else {}
+
+
+def save_deferrals(args, deferrals):
+    path = deferral_path(args)
+    if path is None or args.dry_run:
+        return
+    try:
+        descriptor, name = tempfile.mkstemp(dir=args.state_dir, prefix=".deferrals-")
+        with os.fdopen(descriptor, "w") as handle:
+            json.dump(deferrals, handle)
+        os.replace(name, path)
+    except OSError:
+        pass
+
+
 DEFAULT_FORCE_THRESHOLD = 180000
 
 
@@ -443,18 +650,40 @@ def build_handoff(session, messages, now):
     return text[:4500]
 
 
+def write_handoff_in_container(args, filename, text):
+    """Write the handoff note through docker exec so overlay/in-container data dirs see it immediately."""
+    directory = args.handoff_container_dir.rstrip("/") or "/"
+    target = f"{directory}/{filename}"
+    prev = target[: -len(".md")] + ".prev.md"
+    script = (
+        f"set -e; umask 077; mkdir -p {shlex.quote(directory)}; "
+        f"tmp=$(mktemp {shlex.quote(directory)}/.handoff-XXXXXX); cat > \"$tmp\"; "
+        f"if [ -f {shlex.quote(target)} ]; then mv -f {shlex.quote(target)} {shlex.quote(prev)}; fi; "
+        f"mv -f \"$tmp\" {shlex.quote(target)}"
+    )
+    command = ["docker", "exec", "-i", "-e", f"HOME={args.member_home}", args.container, "sh", "-c", script]
+    result = subprocess.run(command, input=text, capture_output=True, text=True, timeout=30)
+    if result.returncode:
+        raise RuntimeError("in-container handoff write failed")
+
+
 def write_handoff(args, session, dry_run):
-    if args.handoff_dir is None:
+    container_dir = getattr(args, "handoff_container_dir", None)
+    if args.handoff_dir is None and container_dir is None:
         return
     key = session["key"]
     try:
         response = run_rpc(args, "sessions.get", {"key": key, "agentId": args.agent, "limit": args.handoff_messages})
         messages = [m for m in response.get("messages", []) if isinstance(m, dict)]
         text = build_handoff(session, messages, datetime.now(timezone.utc))
-        target = args.handoff_dir / handoff_filename(key)
         if dry_run:
             print(f"would_handoff session={label(key)} bytes={len(text.encode())} messages={len(messages)}")
             return
+        if container_dir is not None:
+            write_handoff_in_container(args, handoff_filename(key), text)
+            print(f"handoff_ok session={label(key)} bytes={len(text.encode())} messages={len(messages)} via=docker_exec")
+            return
+        target = args.handoff_dir / handoff_filename(key)
         args.handoff_dir.mkdir(parents=True, exist_ok=True)
         if target.exists():
             os.replace(target, target.with_suffix(".prev.md"))
@@ -477,6 +706,7 @@ def write_handoff(args, session, dry_run):
 
 
 def rotate(args):
+    repair_stuck_queue(args)
     sessions = list_sessions(args)
     now_ms = int(time.time() * 1000)
     candidates = [session for session in sessions if candidate(session, args, now_ms)]
@@ -488,16 +718,36 @@ def rotate(args):
         f"force_threshold={force_cap} sessions={len(sessions)} candidates={len(candidates)} "
         f"dry_run={str(args.dry_run).lower()}"
     )
+    probe = probe_busy(args, [s["key"] for s in candidates])
+    if candidates and probe is None and not getattr(args, "no_busy_probe", False):
+        print("busy_probe=unavailable fallback=gateway_api_signals")
+    deferrals = load_deferrals(args)
+    candidate_labels = {label(s["key"]) for s in candidates}
+    deferrals = {k: v for k, v in deferrals.items() if k in candidate_labels}
+    max_deferral = getattr(args, "max_force_deferral_seconds", 1800)
     reset_count = 0
+    deferred_count = 0
     seen = set()
     for session in candidates:
         if session["sessionId"] in seen:
             continue
         seen.add(session["sessionId"])
         key = session["key"]
+        tag = label(key)
         forced = is_force_candidate(session, args)
+        mode = "force" if forced else "idle"
+        reasons = busy_reasons(session, probe)
+        if reasons:
+            deferred_count += 1
+            first = numeric(deferrals.get(tag)) or now_ms
+            deferrals[tag] = first
+            waited = max(0, (now_ms - first) // 1000)
+            print(f"defer session={tag} mode={mode} tokens={numeric(session.get('totalTokens'))} reason={','.join(reasons)} deferred_for={waited}s")
+            if forced and waited >= max_deferral:
+                print(f"force_deferral_exceeded session={tag} deferred_for={waited}s limit={max_deferral}s action=still_deferred")
+            continue
         if args.dry_run:
-            print(f"would_reset session={label(key)} tokens={numeric(session.get('totalTokens'))}{' mode=force' if forced else ''}")
+            print(f"would_reset session={tag} tokens={numeric(session.get('totalTokens'))}{' mode=force' if forced else ''}")
             write_handoff(args, session, True)
             continue
         if reset_count >= args.max_resets_per_run:
@@ -505,16 +755,24 @@ def rotate(args):
         write_handoff(args, session, False)
         current = next((item for item in list_sessions(args) if item.get("key") == key), None)
         if current is None or current.get("sessionId") != session["sessionId"] or not candidate(current, args, int(time.time() * 1000)):
-            print(f"skip=recheck session={label(key)}")
+            print(f"skip=recheck session={tag}")
+            continue
+        late = busy_reasons(current, probe_busy(args, [key]))
+        if late:
+            deferred_count += 1
+            deferrals.setdefault(tag, now_ms)
+            print(f"defer session={tag} mode={mode} reason={','.join(late)} stage=pre_reset")
             continue
         rpc_started_ms = int(time.time() * 1000)
         response = run_rpc(args, "sessions.reset", {"key": key, "agentId": args.agent, "expectedSessionId": current["sessionId"]})
         if not verify_reset_receipt(response, key, current, rpc_started_ms, args.reset_receipt_mode):
             raise RuntimeError("Gateway reset receipt did not confirm session reset")
         reset_count += 1
+        deferrals.pop(tag, None)
         cur_forced = is_force_candidate(current, args)
-        print(f"reset_ok session={label(key)} tokens={numeric(current.get('totalTokens'))}{' mode=force' if cur_forced else ''}")
-    print(f"summary reset={reset_count} candidates={len(candidates)}")
+        print(f"reset_ok session={tag} tokens={numeric(current.get('totalTokens'))}{' mode=force' if cur_forced else ''}")
+    save_deferrals(args, deferrals)
+    print(f"summary reset={reset_count} deferred={deferred_count} candidates={len(candidates)}")
     return 0
 
 
@@ -526,6 +784,7 @@ def main():
     os.umask(0o077)
     scope = f"{args.container}:{args.agent}:{','.join(active_prefixes(args))}"
     digest = hashlib.sha256(scope.encode()).hexdigest()[:20]
+    args.scope_digest = digest
     args.state_dir.mkdir(parents=True, exist_ok=True)
     with (args.state_dir / f"session_rotation_{digest}.lock").open("a") as handle:
         try:

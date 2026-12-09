@@ -1,6 +1,6 @@
 ---
 name: openclaw-session-token-rotation
-description: "Tự động kiểm tra và xoay session OpenClaw (70.000 token mặc định) cho Zalo Personal (zalouser), Telegram hoặc đồng thời cả 2 kênh trên Docker Member VPS (OpenClaw >= 2026.9.9, full handoff >= 2026.10.6) và OpenClaw Host VPS. Tự động nhận diện kênh từ openclaw.json, ghi handoff note 40 tin cuối trước khi xoay, có trần cắt khẩn cấp 180.000 token, giữ nguyên lịch sử transcript và bỏ qua phiên đang hoạt động."
+description: "Tự động kiểm tra và xoay session OpenClaw (70.000 token mặc định) cho Zalo Personal (zalouser), Telegram hoặc đồng thời cả 2 kênh trên Docker Member VPS (OpenClaw >= 2026.9.9, full handoff >= 2026.10.6) và OpenClaw Host VPS. Tự động nhận diện kênh từ openclaw.json, ghi handoff note 40 tin cuối trước khi xoay, có trần cắt khẩn cấp 180.000 token, giữ nguyên lịch sử transcript, không bao giờ reset phiên đang bận (kể cả force) và tự gỡ lane Zalo bị kẹt do pending input user-stop."
 ---
 
 # OpenClaw Session Token Rotation (70k — Zalo & Telegram)
@@ -28,7 +28,17 @@ Skill hợp nhất dùng để cài đặt, kiểm tra hoặc nâng cấp cơ ch
   - Có thể chỉ định tường minh: `--channels both | zalo | telegram`.
 - **Ngưỡng bảo vệ kép**:
   - **Ngưỡng thường (`--threshold 70000`)**: chỉ xoay khi `totalTokens >= 70000`, `totalTokensFresh=true`, không có run đang chạy và phiên đã nghỉ đủ `--idle-seconds 180` (3 phút).
-  - **Trần cắt khẩn cấp (`--force-threshold 180000`, đặt `0` để tắt)**: khi `totalTokens >= 180000` (trước bậc giá x2 `272K` của Codex), ưu tiên buộc `sessions.reset` ngay (`mode=force`, không chờ hết `180s`) để cắt vòng lặp ping-pong nhóm nhưng vẫn fail-closed với phiên archived/incognito/stale.
+  - **Trần cắt khẩn cấp (`--force-threshold 180000`, đặt `0` để tắt)**: khi `totalTokens >= 180000` (trước bậc giá x2 `272K` của Codex), ưu tiên `sessions.reset` (`mode=force`, không chờ hết `180s`) để cắt vòng lặp ping-pong nhóm nhưng vẫn fail-closed với phiên archived/incognito/stale. **Từ bản 2026-12-09, `mode=force` cũng KHÔNG reset phiên đang bận** (xem mục "Chống kẹt hàng đợi" bên dưới): phiên được hoãn (`defer`) và thử lại ở lượt cron kế tiếp (mỗi phút).
+- **Chống kẹt hàng đợi (incident 2026-12-09, VPS3 `anhlaptrinhthu`, OpenClaw `2026.12.1`)**:
+  - *Sự cố*: một DM Zalo gửi liên tiếp nhiều ảnh chụp màn hình (mỗi ảnh ~1,2 MB trong transcript) làm phiên phình lên `705.005` token. Runner cũ force-reset đúng lúc bot đang chạy turn, OpenClaw hủy pending input của turn đó với `end_cause=user-stop` nhưng ingress event mang tin đó vẫn `pending`. Pending input `user-stop` không được retry, nên mỗi lần giao lại đều lỗi `Pending input idempotency key conflicts with the accepted input` (log `turn-abandoned`, 29 lần, ~70 phút) và chặn mọi tin phía sau trong cùng lane. Bot im lặng với khách đó cho tới khi gỡ tay.
+  - *Tín hiệu "bận"* (kiểm tra cho cả `mode=idle` lẫn `mode=force`, ngay trước khi ghi handoff và lần nữa ngay trước `sessions.reset`):
+    - API `sessions.list`: `hasActiveRun`, `activeRunIds`, `status` đang chạy.
+    - SQLite trong container (chỉ đọc, `mode=ro`): `agents/<agent>/agent/openclaw-agent.sqlite` bảng `session_pending_inputs` có dòng `state` chưa kết thúc (khác `cancelled/consumed/completed/failed/interrupted`) cho `session_key`; `state/openclaw.sqlite` bảng `channel_ingress_events` có dòng `status IN ('pending','claimed')` với `channel_id`/`lane_key` của phiên (ví dụ `zalouser` + `direct:<peer>`).
+  - Phiên bận được ghi `defer session=… mode=force|idle reason=active_run|pending_inputs=N|ingress_unsettled=N deferred_for=Ns`, không tính vào `--max-resets-per-run`, không chặn phiên khác. Thời điểm hoãn đầu tiên lưu ở `<state-dir>/session_rotation_deferrals_<scope>.json`. Quá `--max-force-deferral-seconds` (mặc định `1800`) thì log thêm `force_deferral_exceeded … action=still_deferred` để người vận hành xem — runner vẫn không reset phiên bận.
+  - Nếu probe SQLite không chạy được (container thiếu `python3`, DB thiếu): log `busy_probe=unavailable fallback=gateway_api_signals` và chỉ dùng tín hiệu API. Tắt hẳn bằng `--no-busy-probe`.
+  - *Tự gỡ lane kẹt* (mỗi lượt chạy, trước khi quét): tìm pending input `state=cancelled`, `end_cause=user-stop`, `consumed_event_id IS NULL` thuộc prefix đang quản lý, nối với ingress event qua `__openclaw.transport.messageId` (`<event_id>:<ts>`); chỉ khi event đó `pending`, không bị claim, đúng lane, `last_error='turn-abandoned'` và `attempts >= --stuck-min-attempts` (mặc định `2`) thì chuyển event sang trạng thái kết thúc **giống hệt cách drain của OpenClaw dead-letter khi hết lượt retry** (`status='failed'`, `failed_reason='retry-limit-exceeded'`, xóa cột claim, giữ payload). Log `queue_repair_ok session=… event=#<hash> attempts=N`. Các tin chờ phía sau được drain tự xử lý (~3 phút/lượt), không cần restart gateway. Tin bị dead-letter (thường là 1 ảnh) không được bot trả lời. `--no-queue-repair` hoặc `--dry-run` chỉ báo cáo (`would_queue_repair`).
+  - *Gỡ tay khi chưa có runner mới*: backup `state/openclaw.sqlite` bằng `sqlite3 .backup` (hoặc Python `Connection.backup`), rồi `UPDATE channel_ingress_events SET status='failed', failed_reason='retry-limit-exceeded', failed_at=<ms>, updated_at=<ms>, claim_token=NULL, claim_owner=NULL, claimed_at=NULL WHERE event_id='<id>' AND status='pending' AND claim_token IS NULL`. Không xóa pending input `cancelled` (đó đã là trạng thái kết thúc).
+  - *Member lưu dữ liệu trong container/overlay* (ví dụ `dinh`): dùng `--handoff-container-dir /root/.openclaw/workspace/memory` thay cho `--handoff-dir <overlay path>` để note được ghi qua `docker exec` (bot thấy ngay, tránh trễ overlay).
 - **Lưu ý đường dẫn `--member-data-dir`**: phải là thư mục trên host chứa trực tiếp `.openclaw/openclaw.json` và `.openclaw/state/openclaw.sqlite` (ví dụ `/root/Apps/member_vps/docker-users/data/<member>/root` nếu `HOME=/root`, hoặc `/root/Apps/member_vps/docker-users/data/<member>` nếu `HOME=/home/<member>`). Luôn đối chiếu `docker inspect` trước khi chạy.
 
 ### Dry-run (Bắt buộc chạy trước)
@@ -106,6 +116,7 @@ BASE=/root/.agents/skills/openclaw-session-token-rotation
 python3 "$BASE/scripts/test_rotation.py"
 python3 "$BASE/scripts/test_installer.py"
 python3 "$BASE/scripts/test_compat.py"
+python3 "$BASE/scripts/test_busy_queue.py"   # hoãn phiên bận + gỡ lane kẹt (incident 2026-12-09)
 
 # Xem cron và log sau khi cài:
 crontab -l | grep -A2 -B1 'member_<member>_sessions_70k'
@@ -147,6 +158,7 @@ Dùng cho các agent chạy trực tiếp trên systemd của VPS chính (không
 
 - Không in, sao chép hoặc ghi bot token, API key, cookie, mật khẩu, private key, nội dung `.env`, full `sessionId` hay nội dung chat thật vào log/báo cáo.
 - Không hạ ngưỡng nghỉ `--idle-seconds` xuống dưới `180` giây cho mốc xoay thường `70.000` tokens.
-- Không xóa file JSONL transcript hoặc sửa trực tiếp dòng dữ liệu trong `openclaw.sqlite`; chỉ dùng RPC `sessions.reset` chính thức.
+- Không xóa file JSONL transcript hoặc sửa trực tiếp dòng dữ liệu trong `openclaw.sqlite`; chỉ dùng RPC `sessions.reset` chính thức. Ngoại lệ duy nhất: bước *tự gỡ lane kẹt* ở trên (cập nhật có điều kiện 1 dòng `channel_ingress_events` theo đúng ngữ nghĩa dead-letter của OpenClaw, vì OpenClaw `2026.12.1` không có RPC tương ứng).
+- Không bao giờ reset phiên đang bận (run đang chạy, pending input chưa kết thúc, ingress event `pending/claimed`), kể cả ở `mode=force`.
 - Không gửi tin nhắn Zalo/Telegram thử thật trong quá trình kiểm tra.
 - Luôn backup trước khi sửa cron/registry và cập nhật nhật ký vận hành sau khi triển khai production.
