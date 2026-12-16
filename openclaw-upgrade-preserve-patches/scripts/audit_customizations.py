@@ -1,0 +1,396 @@
+#!/usr/bin/env python3
+"""Kiểm kê (CHỈ ĐỌC) các tùy biến của một member OpenClaw trước/sau khi nâng cấp.
+
+Chạy TRÊN member (trong container hoặc trên host nếu OpenClaw chạy trực tiếp):
+    python3 audit_customizations.py --home /root --snapshot /root/_upgrade-audit/pre.json
+    python3 audit_customizations.py --home /root --compare  /root/_upgrade-audit/pre.json
+
+- Không ghi vào cấu hình, code hay dữ liệu của OpenClaw (chỉ ghi file snapshot nếu được chỉ định).
+- Không in secret: giá trị apiKey/token/... luôn được thay bằng "<redacted>".
+- Tìm code theo NỘI DUNG (marker, import, chuỗi neo), không theo tên file có hash hay số phiên bản.
+Mã thoát khi --compare: 0 = không mất gì; 3 = có mục bị mất/đổi so với snapshot.
+"""
+import argparse, glob, hashlib, json, os, re, shutil, subprocess, sys, time
+
+SECRET_KEY = re.compile(r"(key|token|secret|password|passwd|cookie|imei|credential|auth)", re.I)
+GUARD_IMPORT = "tools/zalo-text-delivery-guard/guard.mjs"
+TYPING_MARKERS = ("zalouser-typing-fix v2", "zalo-typing-fix-20261127")
+EXTRA_MEDIA_HOSTS = ("*.zadn.vn", "*.mdchat.me")
+AGENTS_MARKERS = [
+    "reliable-media-delivery:start", "uncertain-text-delivery:start", "zalo-file-delivery-order:start",
+    "zalo-buffer-file-send:start", "zalo-group-session-finder-fallback:start", "telegram-zalo-owner-login:start",
+    "zalo-phone-lookup-wait-continue:start", "BEGIN openclaw-context-handoff", "BEGIN openclaw-anti-stall",
+    "zalo-dm-group-member:start",
+]
+
+
+def run(cmd, timeout=60, env=None):
+    try:
+        p = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True, text=True, timeout=timeout, env=env)
+        return p.returncode, (p.stdout or "") + (p.stderr or "")
+    except Exception as e:  # noqa
+        return 99, str(e)
+
+
+def read(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except Exception:
+        return None
+
+
+def sha(path):
+    try:
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for b in iter(lambda: f.read(1 << 20), b""):
+                h.update(b)
+        return h.hexdigest()
+    except Exception:
+        return None
+
+
+def redact(o, k=""):
+    if isinstance(o, dict):
+        return {kk: ("<redacted>" if SECRET_KEY.search(kk) and not isinstance(v, (dict, list)) else redact(v, kk)) for kk, v in o.items()}
+    if isinstance(o, list):
+        return [redact(v, k) for v in o]
+    return o
+
+
+def js_files(root):
+    out = []
+    for dp, dn, fn in os.walk(root):
+        dn[:] = [d for d in dn if d not in ("node_modules", "control-ui") or dp.endswith("dist")]
+        for f in fn:
+            if f.endswith((".mjs", ".js", ".cjs")) and ".bak" not in f:
+                out.append(os.path.join(dp, f))
+    return out
+
+
+def oc_env(home):
+    env = dict(os.environ)
+    env["HOME"] = home
+    return env
+
+
+def find_core_root(home):
+    """Thư mục gói OpenClaw ĐANG chạy: ưu tiên tiến trình gateway, rồi launcher git-install, rồi npm global."""
+    info = {"source": None, "root": None}
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        cmd = read(f"/proc/{pid}/cmdline") or ""
+        parts = cmd.split("\0")
+        if "gateway" in parts and any("openclaw" in p for p in parts):
+            for p in parts:
+                if p.endswith((".js", ".mjs")) and "/dist/" in p and os.path.exists(p):
+                    root = p.split("/dist/")[0]
+                    if os.path.exists(os.path.join(root, "package.json")):
+                        info.update(source=f"gateway-process pid {pid}", root=os.path.realpath(root))
+                        break
+        if info["root"]:
+            break
+    if not info["root"]:
+        gi = os.path.join(home, ".openclaw", "git-install", "openclaw")
+        if os.path.exists(os.path.join(gi, "package.json")):
+            info.update(source="git-install symlink", root=os.path.realpath(gi))
+    if not info["root"]:
+        exe = shutil.which("openclaw")
+        if exe:
+            real = os.path.realpath(exe)
+            root = os.path.dirname(real)
+            if os.path.basename(root) == "openclaw" and os.path.exists(os.path.join(root, "package.json")):
+                info.update(source="which openclaw", root=root)
+    return info
+
+
+def find_zalouser_root(home):
+    rc, out = run(["openclaw", "plugins", "inspect", "zalouser"], env=oc_env(home))
+    m = re.search(r"Install path:\s*(\S+)", out)
+    if m:
+        p = m.group(1).replace("~", home, 1)
+        if os.path.isdir(p):
+            return {"source": "plugins inspect", "root": p}
+    cands = glob.glob(os.path.join(home, ".openclaw", "npm", "projects", "openclaw-zalouser-*", "node_modules", "@openclaw", "zalouser"))
+    cands += glob.glob(os.path.join(home, ".openclaw", "extensions", "zalouser*"))
+    cands = [c for c in cands if ".openclaw-install-backups" not in c]
+    if len(cands) == 1:
+        return {"source": "glob (1 ứng viên)", "root": cands[0]}
+    if cands:
+        cands.sort(key=lambda c: os.path.getmtime(c), reverse=True)
+        return {"source": f"glob ({len(cands)} ứng viên, lấy mới nhất — KIỂM TRA LẠI)", "root": cands[0], "candidates": cands}
+    return {"source": None, "root": None}
+
+
+def pkg_version(root):
+    try:
+        return json.load(open(os.path.join(root, "package.json"))).get("version")
+    except Exception:
+        return None
+
+
+def plugin_files(zroot):
+    """Các file runtime của plugin zalouser: dist/ và dist/.setup/ (bỏ node_modules con)."""
+    files = []
+    for sub in ("dist", os.path.join("dist", ".setup")):
+        d = os.path.join(zroot, sub)
+        if os.path.isdir(d):
+            files += [os.path.join(d, f) for f in os.listdir(d) if f.endswith((".mjs", ".js")) and ".bak" not in f]
+    return files
+
+
+def find_monitor(files):
+    hits = []
+    for f in files:
+        t = read(f) or ""
+        if "hostnameAllowlist" in t and "saveRemoteMedia" in t:
+            hits.append(f)
+    return hits
+
+
+def allowlist_hosts(text):
+    m = re.search(r"hostnameAllowlist\s*:\s*\[(.*?)\]", text, re.S)
+    if not m:
+        return None
+    return re.findall(r'"([^"]+)"', m.group(1))
+
+
+def audit(home, member=None):
+    st = home.rstrip("/") + "/.openclaw"
+    r = {"generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "home": home, "hostname": os.uname().nodename}
+    rc, out = run(["openclaw", "--version"], env=oc_env(home))
+    r["openclaw_version"] = (out.strip().splitlines() or [""])[0]
+    core = find_core_root(home)
+    r["core"] = core
+    r["core"]["package_version"] = pkg_version(core["root"]) if core["root"] else None
+    # launcher: bản mới có thể chuyển sang git-install trong khi npm global vẫn là bản cũ
+    launcher = os.path.join("/usr/lib/node_modules/openclaw/.openclaw-launcher")
+    r["core"]["launcher"] = (read(launcher) or "").strip() or None
+    npm_global = "/usr/lib/node_modules/openclaw"
+    r["core"]["npm_global_version"] = pkg_version(npm_global) if os.path.isdir(npm_global) else None
+
+    # --- core dist: file bị sửa sau khi cài / có marker lạ ---
+    core_custom = []
+    if core["root"]:
+        dist = os.path.join(core["root"], "dist")
+        base = os.path.getmtime(os.path.join(core["root"], "package.json")) if os.path.exists(os.path.join(core["root"], "package.json")) else 0
+        for f in js_files(dist):
+            t = read(f) or ""
+            marks = [m for m in TYPING_MARKERS if m in t]
+            if GUARD_IMPORT in t:
+                marks.append("delivery-guard-import")
+            if marks or os.path.getmtime(f) > base + 600:
+                core_custom.append({"file": f, "markers": marks, "mtime": time.strftime("%F %T", time.localtime(os.path.getmtime(f)))})
+    r["core_custom_files"] = core_custom
+
+    # --- zalouser plugin ---
+    z = find_zalouser_root(home)
+    r["zalouser"] = z
+    if z["root"]:
+        z["version"] = pkg_version(z["root"])
+        files = plugin_files(z["root"])
+        typing = [f for f in files if any(m in (read(f) or "") for m in TYPING_MARKERS)]
+        guard = {}
+        for f in files:
+            n = (read(f) or "").count(GUARD_IMPORT)
+            if n:
+                guard[os.path.basename(f)] = n
+        mons = find_monitor(files)
+        hosts = allowlist_hosts(read(mons[0]) or "") if len(mons) == 1 else None
+        bak = sorted(glob.glob(os.path.join(z["root"], "dist", "**", "*.bak*"), recursive=True))
+        z.update({
+            "typing_fix_files": [os.path.basename(f) for f in typing],
+            "typing_fix_present": bool(typing),
+            "delivery_guard_imports": guard,
+            "delivery_guard_present": len(guard) >= 3,
+            "monitor_files": [os.path.basename(f) for f in mons],
+            "media_allowlist": hosts,
+            "media_extra_hosts_present": {h: (hosts is not None and h in hosts) for h in EXTRA_MEDIA_HOSTS},
+            "backup_files_in_plugin": [os.path.basename(b) for b in bak],
+        })
+    g = os.path.join(st, "tools", "zalo-text-delivery-guard")
+    r["delivery_guard_tool"] = {"exists": os.path.isdir(g), "guard_sha256": sha(os.path.join(g, "guard.mjs"))}
+    dep = read(os.path.join(g, "deployment.json"))
+    if dep:
+        try:
+            d = json.loads(dep)
+            r["delivery_guard_tool"]["deployment"] = {k: d.get(k) for k in ("version", "pluginVersion", "pluginSetup", "coreDist")}
+        except Exception:
+            pass
+
+    # --- config ---
+    cfgp = os.path.join(st, "openclaw.json")
+    try:
+        cfg = json.load(open(cfgp))
+    except Exception as e:
+        cfg = None
+        r["config_error"] = str(e)
+    if cfg is not None:
+        ag = cfg.get("agents", {})
+        entries = ag.get("entries") or {}
+        if not entries and isinstance(ag.get("list"), list):
+            entries = {a.get("id", f"#{i}"): a for i, a in enumerate(ag["list"])}
+        provs = (cfg.get("models") or {}).get("providers") or {}
+        r["config"] = {
+            "sha256": sha(cfgp),
+            "defaults_model": (ag.get("defaults") or {}).get("model"),
+            "defaults_imageModel": (ag.get("defaults") or {}).get("imageModel"),
+            "defaults_mediaModels": (ag.get("defaults") or {}).get("mediaModels"),
+            "agents_models": {k: v.get("model") for k, v in entries.items()},
+            "providers_models": {p: [m.get("id") for m in (v.get("models") or [])] for p, v in provs.items()},
+            "providers_baseUrl": {p: v.get("baseUrl") for p, v in provs.items()},
+            "zalouser_mediaMaxMb": ((cfg.get("channels") or {}).get("zalouser") or {}).get("mediaMaxMb"),
+            "plugins_load_paths": ((cfg.get("plugins") or {}).get("load") or {}).get("paths"),
+            "plugins_entries": sorted(((cfg.get("plugins") or {}).get("entries") or {}).keys()),
+            "bindings": cfg.get("bindings"),
+            "meta": cfg.get("meta"),
+        }
+        rc, out = run(["openclaw", "config", "validate"], env=oc_env(home))
+        r["config"]["validate"] = "valid" if "Config valid" in out else out.strip().splitlines()[-1:]
+
+    # --- workspace / AGENTS.md ---
+    ws = None
+    if cfg:
+        ws = ((cfg.get("agents") or {}).get("defaults") or {}).get("workspace")
+    ws = ws or os.path.join(st, "workspace")
+    agents_files = {}
+    for a in sorted(glob.glob(os.path.join(os.path.dirname(ws), "*", "AGENTS.md"))) + [os.path.join(ws, "AGENTS.md")]:
+        t = read(a)
+        if t is None:
+            continue
+        agents_files[a] = {
+            "sha256": sha(a),
+            "markers": {m: (m in t) for m in AGENTS_MARKERS},
+            "all_marker_comments": sorted(set(re.findall(r"<!--\s*([A-Za-z0-9 _:-]+?)(?::start|)\s*-->", t))),
+        }
+    r["agents_md"] = agents_files
+    sk = {}
+    for d in (os.path.join(ws, "skills"), os.path.join(home, ".agents", "skills"), os.path.join(st, "skills")):
+        if os.path.isdir(d):
+            sk[d] = sorted(x for x in os.listdir(d) if os.path.isdir(os.path.join(d, x)))
+    r["skills_dirs"] = {d: len(v) for d, v in sk.items()}
+    r["skills_names"] = sk
+
+    # --- plugin tùy biến, tools, patches ---
+    custom_plugins = []
+    for p in (r.get("config") or {}).get("plugins_load_paths") or []:
+        custom_plugins.append({"path": p, "exists": os.path.isdir(p), "version": pkg_version(p)})
+    r["custom_plugins"] = custom_plugins
+    for d in ("tools", "patches", "extensions"):
+        p = os.path.join(st, d)
+        r[f"dir_{d}"] = sorted(os.listdir(p)) if os.path.isdir(p) else None
+    sv = glob.glob("/etc/supervisor/conf.d/*")
+    r["supervisor"] = {}
+    for f in sv:
+        if os.path.isfile(f):
+            r["supervisor"][f] = {"realpath": os.path.realpath(f), "sha256": sha(os.path.realpath(f))}
+    rc, out = run(["supervisorctl", "status"])
+    r["supervisor_status"] = [l for l in out.splitlines() if l.strip()] if rc != 99 else None
+
+    # --- log: typing ---
+    logs = sorted(glob.glob(os.path.join(st, "logs", "openclaw-*.log")))[-2:]
+    typ = {}
+    for lf in logs:
+        t = read(lf) or ""
+        times = re.findall(r'"time":"([^"]+)"[^\n]*typing start failed', t)
+        typ[os.path.basename(lf)] = {"typing_start_failed": t.count("typing start failed"), "last": times[-1] if times else None}
+    r["typing_log"] = typ
+    gw = os.path.join(st, "gateway.log")
+    t = read(gw) or ""
+    blocked = re.findall(r"(\d{4}-\d\d-\d\dT[\d:.]+)\S* \[security\] blocked URL[^\n]*?not in allowlist\): ([a-z0-9.-]+)", t)
+    r["media_blocked_log"] = {"count": len(blocked), "last": blocked[-3:]}
+    return r
+
+
+def flat_checks(r):
+    """Các mục dạng OK/MISSING để so sánh trước/sau."""
+    c = {}
+    z = r.get("zalouser") or {}
+    c["typing_fix"] = bool(z.get("typing_fix_present"))
+    c["delivery_guard"] = bool(z.get("delivery_guard_present"))
+    for h, v in (z.get("media_extra_hosts_present") or {}).items():
+        c[f"media_host {h}"] = bool(v)
+    for path, a in (r.get("agents_md") or {}).items():
+        for m, v in a["markers"].items():
+            c[f"AGENTS {os.path.basename(os.path.dirname(path))}: {m}"] = bool(v)
+    for p in r.get("custom_plugins") or []:
+        c[f"custom_plugin {p['path']}"] = bool(p["exists"])
+    cfg = r.get("config") or {}
+    c["config_valid"] = cfg.get("validate") == "valid"
+    return c
+
+
+def summary(r):
+    lines = []
+    lines.append(f"openclaw --version: {r.get('openclaw_version')} | core đang chạy: {r['core'].get('root')} ({r['core'].get('source')}), package {r['core'].get('package_version')}, npm global {r['core'].get('npm_global_version')}")
+    z = r.get("zalouser") or {}
+    lines.append(f"zalouser: {z.get('root')} v{z.get('version')} ({z.get('source')})")
+    for k, v in flat_checks(r).items():
+        lines.append(f"  [{'OK ' if v else 'MISSING'}] {k}")
+    lines.append(f"  media allowlist hiện tại: {z.get('media_allowlist')}")
+    cfg = r.get("config") or {}
+    lines.append(f"  model defaults: {json.dumps(cfg.get('defaults_model'), ensure_ascii=False)}")
+    lines.append(f"  model agents:   {json.dumps(cfg.get('agents_models'), ensure_ascii=False)}")
+    lines.append(f"  zalouser mediaMaxMb: {cfg.get('zalouser_mediaMaxMb')}")
+    lines.append(f"  typing log: {json.dumps(r.get('typing_log'))}")
+    lines.append(f"  media blocked log: {json.dumps(r.get('media_blocked_log'))}")
+    if r.get("core_custom_files"):
+        lines.append(f"  core files cần xem: {json.dumps(r['core_custom_files'])[:600]}")
+    return "\n".join(lines)
+
+
+def compare(pre, post):
+    a, b = flat_checks(pre), flat_checks(post)
+    lost, gained, rows = [], [], []
+    for k in sorted(set(a) | set(b)):
+        x, y = a.get(k), b.get(k)
+        flag = ""
+        if x and not y:
+            lost.append(k); flag = "LOST"
+        elif y and not x:
+            gained.append(k); flag = "NEW"
+        rows.append(f"  {str(x):5} -> {str(y):5} {flag:4} {k}")
+    out = ["So sánh trước -> sau:"] + rows
+    pc, qc = pre.get("config") or {}, post.get("config") or {}
+    for key in ("defaults_model", "agents_models", "providers_models", "zalouser_mediaMaxMb", "plugins_load_paths", "defaults_mediaModels"):
+        if pc.get(key) != qc.get(key):
+            out.append(f"  CONFIG ĐỔI {key}: {json.dumps(pc.get(key), ensure_ascii=False)} -> {json.dumps(qc.get(key), ensure_ascii=False)}")
+    for d, names in (pre.get("skills_names") or {}).items():
+        missing = sorted(set(names) - set((post.get("skills_names") or {}).get(d, [])))
+        if missing:
+            out.append(f"  SKILL MẤT trong {d}: {missing}")
+    for k in ("dir_tools", "dir_patches", "dir_extensions"):
+        missing = sorted(set(pre.get(k) or []) - set(post.get(k) or []))
+        if missing:
+            out.append(f"  MẤT trong {k}: {missing}")
+    if (pre.get("supervisor") or {}) != (post.get("supervisor") or {}):
+        out.append("  SUPERVISOR conf đổi (so sha256) — kiểm tra thủ công")
+    out.append(f"KẾT LUẬN: {'MẤT ' + str(len(lost)) + ' mục: ' + ', '.join(lost) if lost else 'không mất mục nào'}")
+    return "\n".join(out), lost
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--home", default=os.environ.get("OPENCLAW_HOME_DIR") or os.path.expanduser("~"))
+    ap.add_argument("--snapshot", help="ghi kết quả JSON (đã che secret) ra file này")
+    ap.add_argument("--compare", help="so với snapshot trước nâng cấp")
+    ap.add_argument("--json", action="store_true", help="in JSON thay vì tóm tắt")
+    a = ap.parse_args()
+    r = audit(a.home)
+    if a.snapshot:
+        os.makedirs(os.path.dirname(os.path.abspath(a.snapshot)), exist_ok=True)
+        with open(a.snapshot, "w") as f:
+            json.dump(r, f, ensure_ascii=False, indent=1)
+        os.chmod(a.snapshot, 0o600)
+    print(json.dumps(r, ensure_ascii=False, indent=1) if a.json else summary(r))
+    if a.compare:
+        pre = json.load(open(a.compare))
+        txt, lost = compare(pre, r)
+        print(txt)
+        sys.exit(3 if lost else 0)
+
+
+if __name__ == "__main__":
+    main()
