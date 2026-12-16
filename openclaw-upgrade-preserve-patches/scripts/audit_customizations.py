@@ -9,6 +9,9 @@ Chạy TRÊN member (trong container hoặc trên host nếu OpenClaw chạy tr�
 - Không in secret: giá trị apiKey/token/... luôn được thay bằng "<redacted>".
 - Tìm code theo NỘI DUNG (marker, import, chuỗi neo), không theo tên file có hash hay số phiên bản.
 Mã thoát khi --compare: 0 = không mất gì; 3 = có mục bị mất/đổi so với snapshot.
+Mã thoát khi --expect-*-model: 4 = model primary lệch giá trị kỳ vọng.
+Model mặc định là lựa chọn của chủ, script KHÔNG có kỳ vọng gắn cứng; snapshot trước nâng cấp là chuẩn.
+Riêng anhlaptrinhthu từ 2026-12-17: kỳ vọng defaults + main primary = token-codex/codex.
 """
 import argparse, glob, hashlib, json, os, re, shutil, subprocess, sys, time
 
@@ -377,6 +380,8 @@ def main():
     ap.add_argument("--snapshot", help="ghi kết quả JSON (đã che secret) ra file này")
     ap.add_argument("--compare", help="so với snapshot trước nâng cấp")
     ap.add_argument("--json", action="store_true", help="in JSON thay vì tóm tắt")
+    ap.add_argument("--expect-default-model", help="model primary kỳ vọng của agents.defaults")
+    ap.add_argument("--expect-main-model", help="model primary kỳ vọng của agent main")
     a = ap.parse_args()
     r = audit(a.home)
     if a.snapshot:
@@ -389,7 +394,32 @@ def main():
         pre = json.load(open(a.compare))
         txt, lost = compare(pre, r)
         print(txt)
-        sys.exit(3 if lost else 0)
+        code = 3 if lost else 0
+    else:
+        code = 0
+    cfg = r.get("config") or {}
+
+    def prim(m):
+        if isinstance(m, dict):
+            return m.get("primary")
+        return m
+    mism = []
+    if a.expect_default_model:
+        cur = prim(cfg.get("defaults_model"))
+        ok = cur == a.expect_default_model
+        print(f"  [{'OK ' if ok else 'MODEL-MISMATCH'}] defaults primary = {cur} (kỳ vọng {a.expect_default_model})")
+        if not ok:
+            mism.append("defaults")
+    if a.expect_main_model:
+        cur = prim((cfg.get("agents_models") or {}).get("main"))
+        ok = cur == a.expect_main_model
+        print(f"  [{'OK ' if ok else 'MODEL-MISMATCH'}] main primary = {cur} (kỳ vọng {a.expect_main_model})")
+        if not ok:
+            mism.append("main")
+    if mism and not code:
+        code = 4
+    if code:
+        sys.exit(code)
 
 
 if __name__ == "__main__":
