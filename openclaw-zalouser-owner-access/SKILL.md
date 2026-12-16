@@ -1,6 +1,6 @@
 ---
 name: openclaw-zalouser-owner-access
-description: Synchronize every verified Telegram and Zalo Personal owner of an existing OpenClaw member bot. The updater auto-collects all owner IDs already present in the config, gives every owner the five owner layers (ownerAllowFrom, allowFrom, toolsBySender, elevated, approvals), gives Zalo Personal owners the same no-approval execution as Telegram owners, adds Zalo approval forwarding targets, and checks that each owner is recognized in every sessionKey format. Use when connecting OpenClaw to a Zalo user, adding a cross-channel owner, repairing incomplete owner permissions, or making Zalo owners act without approval prompts like Telegram owners, while preserving existing owners and non-owner safeguards.
+description: Synchronize every verified Telegram and Zalo Personal owner of an existing OpenClaw member bot. The updater collects only declared owners (commands.ownerAllowFrom plus CLI IDs), reports undeclared privileged senders without changing them, gives every declared owner the five owner layers (ownerAllowFrom, allowFrom, toolsBySender, elevated, approvals), gives Zalo Personal owners the same no-approval execution as Telegram owners, adds Zalo approval forwarding targets, and checks that each owner is recognized in every sessionKey format. Use when connecting OpenClaw to a Zalo user, adding a cross-channel owner, repairing incomplete owner permissions, or making Zalo owners act without approval prompts like Telegram owners, while preserving existing owners and non-owner safeguards.
 ---
 
 # OpenClaw Zalo User Owner Access
@@ -59,23 +59,35 @@ Approvals that OpenClaw requires from everyone, for example persistent
 owner. Adding approval targets only decides who receives those prompts; it does
 not auto-approve them for any owner.
 
-## Automatic owner discovery
+## Declared owners only
 
-By default the updater collects every owner already present in the config and
-merges any `--telegram-id` / `--zalo-id` values:
+Owners are ONLY the identities Pyan declared:
 
-- `commands.ownerAllowFrom`: `telegram:<id>`, `zalouser:<id>` (also `zlu:`),
-  and account-qualified `account:<channel>:<accountId>:<id>`.
-- `tools.elevated.allowFrom.telegram` / `.zalouser`: exact numeric IDs.
-- `toolsBySender` keys `channel:telegram:<id>` / `channel:zalouser:<id>` whose
-  policy grants owner tools and whose ID is also a known owner or listed in that
-  channel's elevated/allowFrom lists; `id:<id>` keys are mapped to a channel
-  only when exactly one channel lists that ID.
+- `commands.ownerAllowFrom` entries: `telegram:<id>`, `zalouser:<id>` (also
+  `zlu:`), and account-qualified `account:<channel>:<accountId>:<id>`;
+- IDs passed with `--telegram-id` or `--zalo-id` on the command line.
+
+Nothing else makes someone an owner. Being allowed to DM the bot (channel or
+account `allowFrom`), being listed in `tools.elevated.allowFrom`, or having a
+`toolsBySender` / `id:<id>` entry that grants extra tools never promotes a
+regular user to owner. The updater never grants any owner layer to an ID
+outside this declared set, and it stops with
+`undeclared_sender_would_be_granted` if a candidate would do so.
 
 Wildcards (`*`), names, usernames, and non-numeric entries are never treated as
-owners. Plain channel `allowFrom` lists are not an owner source because they can
-contain non-owner users. Use `--no-discover` to apply only the IDs passed on the
-command line.
+owners. Use `--no-discover` to apply only the IDs passed on the command line.
+
+Dry-run and `--check` report how many IDs have owner-like grants in
+`tools.elevated.allowFrom` or `toolsBySender` (including group-level maps) but
+are not declared owners:
+
+```text
+undeclared_privileged_senders=N (not granted, review manually)
+```
+
+Only the count is printed. Those senders keep their existing access unchanged;
+the updater neither grants them more nor removes what they have. Review them
+manually with Pyan.
 
 Other rules:
 
@@ -114,7 +126,7 @@ The bundled deterministic updater validates a candidate with the installed
 OpenClaw CLI (use `--container` for a Docker member), writes atomically, and
 does not restart the Gateway itself.
 
-Dry-run, without passing any ID (all existing owners are collected):
+Dry-run, without passing any ID (owners come from commands.ownerAllowFrom only):
 
 ```bash
 python3 scripts/update_owner_access.py \
@@ -127,7 +139,7 @@ python3 scripts/update_owner_access.py \
 ```
 
 Add `--telegram-id <telegram_user_id>` or `--zalo-id <zalo_user_id>` (repeatable)
-only to add a new owner that is not yet anywhere in the config.
+only to add a new owner that Pyan declared and that is not yet in commands.ownerAllowFrom.
 
 Apply only after reviewing the dry-run and quiescing the Gateway:
 
@@ -191,4 +203,4 @@ the member confirms stability; never delete credentials or session data.
 ## Resource
 
 - `scripts/update_owner_access.py`: dry-run/apply/check updater for Telegram and
-  Zalo owner policy with automatic owner discovery and sessionKey checks.
+  Zalo owner policy with declared-owner collection, undeclared privileged sender reporting, and sessionKey checks.

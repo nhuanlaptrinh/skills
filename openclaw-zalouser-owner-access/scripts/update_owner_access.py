@@ -276,78 +276,77 @@ def iter_tools_by_sender(config: dict[str, Any]):
 
 
 def discover_owners(config: dict[str, Any]) -> tuple[dict[str, list[str]], dict[str, int]]:
+    """Declared owners only: commands.ownerAllowFrom. CLI IDs are merged by main().
+
+    Elevated allowlists, toolsBySender keys and channel allowFrom lists never
+    make someone an owner.
+    """
     found: dict[str, list[str]] = {c: [] for c in CHANNELS}
     sources: dict[str, int] = {}
-
-    def add(channel: str, owner: str, source: str) -> None:
-        if owner not in found[channel]:
-            found[channel].append(owner)
-            sources[source] = sources.get(source, 0) + 1
-
     commands = config.get("commands")
     owners = commands.get("ownerAllowFrom") if isinstance(commands, dict) else None
     if isinstance(owners, list):
         for entry in owners:
             parsed = parse_owner_entry(entry)
-            if parsed:
-                add(parsed[0], parsed[1], "commands.ownerAllowFrom")
+            if parsed and parsed[1] not in found[parsed[0]]:
+                found[parsed[0]].append(parsed[1])
+                sources["commands.ownerAllowFrom"] = sources.get("commands.ownerAllowFrom", 0) + 1
+    return found, sources
 
-    # id:<id> sender keys carry no channel; resolve them through known owners or
-    # through the channel elevated/allowFrom lists.
-    elevated = config.get("tools", {}).get("elevated", {}) if isinstance(config.get("tools"), dict) else {}
-    elevated_allow = elevated.get("allowFrom", {}) if isinstance(elevated, dict) else {}
-    channels = config.get("channels", {}) if isinstance(config.get("channels"), dict) else {}
 
-    def in_list(lst: Any, owner: str) -> bool:
-        return isinstance(lst, list) and owner in [str(v).strip() for v in lst]
+def iter_all_tools_by_sender(config: dict[str, Any]):
+    yield from iter_tools_by_sender(config)
 
-    def channel_lists(channel: str) -> list[Any]:
-        lists: list[Any] = []
-        if isinstance(elevated_allow, dict):
-            lists.append(elevated_allow.get(channel))
-        conf = channels.get(channel)
-        if isinstance(conf, dict):
-            lists.append(conf.get("allowFrom"))
-            accounts = conf.get("accounts")
-            if isinstance(accounts, dict):
-                for acc in accounts.values():
-                    if isinstance(acc, dict):
-                        lists.append(acc.get("allowFrom"))
-        return lists
+    def walk(node: Any):
+        if isinstance(node, dict):
+            tbs = node.get("toolsBySender")
+            if isinstance(tbs, dict):
+                yield tbs
+            for value in node.values():
+                yield from walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from walk(value)
 
-    pending_id_keys: list[str] = []
-    for tbs in iter_tools_by_sender(config):
+    yield from walk(config.get("channels"))
+
+
+def count_undeclared_privileged_senders(
+    config: dict[str, Any], declared: dict[str, list[str]]
+) -> int:
+    """Count IDs with owner-like grants (elevated or toolsBySender) that are not
+    declared owners. They are reported only and never modified."""
+    declared_ids = {owner for ids in declared.values() for owner in ids}
+    undeclared: set[str] = set()
+    tools = config.get("tools")
+    elevated = tools.get("elevated") if isinstance(tools, dict) else None
+    allow = elevated.get("allowFrom") if isinstance(elevated, dict) else None
+    if isinstance(allow, dict):
+        for channel, lst in allow.items():
+            if not isinstance(lst, list):
+                continue
+            chan = str(channel).lower()
+            for value in lst:
+                if is_owner_id(value):
+                    sender = str(value).strip()
+                    if chan in CHANNELS:
+                        if sender not in declared.get(chan, []):
+                            undeclared.add(f"{chan}:{sender}")
+                    elif sender not in declared_ids:
+                        undeclared.add(sender)
+    for tbs in iter_all_tools_by_sender(config):
         for key, policy in tbs.items():
             parsed = sender_key_owner(key)
             if not parsed or not policy_grants_owner_tools(policy):
                 continue
             channel, sender = parsed
-            if channel is None:
-                pending_id_keys.append(sender)
-                continue
-            # channel-scoped sender key: owner-scoped only if the same ID is a
-            # known owner or is on that channel's elevated/allowFrom owner lists.
-            if sender in found[channel] or any(in_list(l, sender) for l in channel_lists(channel)):
-                add(channel, sender, "toolsBySender")
-
-    # elevated allowFrom is owner-scoped by design; only exact numeric IDs.
-    if isinstance(elevated_allow, dict):
-        for channel in CHANNELS:
-            lst = elevated_allow.get(channel)
-            if isinstance(lst, list):
-                for value in lst:
-                    if is_owner_id(value):
-                        add(channel, str(value).strip(), "tools.elevated.allowFrom")
-
-    for sender in pending_id_keys:
-        for channel in CHANNELS:
-            if sender in found[channel]:
-                break
-        else:
-            matches = [c for c in CHANNELS if any(in_list(l, sender) for l in channel_lists(c))]
-            if len(matches) == 1:
-                add(matches[0], sender, "toolsBySender.id")
-    return found, sources
+            if channel is not None:
+                if sender not in declared.get(channel, []):
+                    undeclared.add(f"{channel}:{sender}")
+            elif sender not in declared_ids:
+                undeclared.add(sender)
+    people = {u.split(":", 1)[1] if ":" in u else u for u in undeclared}
+    return len(people)
 
 
 # --------------------------------------------------------------------------
@@ -746,6 +745,75 @@ def parse_validation_report(output: str) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+def _layer_ids(config: dict[str, Any]) -> set[str]:
+    """Collect (layer, channel, id) tuples from owner layers."""
+    out: set[str] = set()
+    commands = config.get("commands")
+    if isinstance(commands, dict) and isinstance(commands.get("ownerAllowFrom"), list):
+        for entry in commands["ownerAllowFrom"]:
+            parsed = parse_owner_entry(entry)
+            if parsed:
+                out.add(f"owner|{parsed[0]}|{parsed[1]}")
+    tools = config.get("tools")
+    elevated = tools.get("elevated") if isinstance(tools, dict) else None
+    allow = elevated.get("allowFrom") if isinstance(elevated, dict) else None
+    if isinstance(allow, dict):
+        for channel in CHANNELS:
+            for value in allow.get(channel) or [] if isinstance(allow.get(channel), list) else []:
+                if is_owner_id(value):
+                    out.add(f"elevated|{channel}|{str(value).strip()}")
+    for tbs in iter_all_tools_by_sender(config):
+        for key in tbs:
+            parsed = sender_key_owner(key)
+            if parsed:
+                out.add(f"sender|{parsed[0] or 'id'}|{parsed[1]}")
+    channels = config.get("channels") if isinstance(config.get("channels"), dict) else {}
+    for channel in CHANNELS:
+        conf = channels.get(channel)
+        if not isinstance(conf, dict):
+            continue
+        scopes = [conf] + [a for a in (conf.get("accounts") or {}).values() if isinstance(a, dict)] if isinstance(conf.get("accounts"), dict) else [conf]
+        for scope in scopes:
+            lists = [scope.get("allowFrom"), scope.get("groupAllowFrom")]
+            groups = scope.get("groups")
+            if isinstance(groups, dict):
+                lists += [g.get("allowFrom") for g in groups.values() if isinstance(g, dict)]
+            for lst in lists:
+                if isinstance(lst, list):
+                    for value in lst:
+                        if is_owner_id(value):
+                            out.add(f"allow|{channel}|{str(value).strip()}")
+            ea = scope.get("execApprovals")
+            if isinstance(ea, dict) and isinstance(ea.get("approvers"), list):
+                for value in ea["approvers"]:
+                    if is_owner_id(value):
+                        out.add(f"approver|{channel}|{str(value).strip()}")
+    approvals = config.get("approvals")
+    if isinstance(approvals, dict):
+        for family in ("exec", "plugin"):
+            fam = approvals.get(family)
+            if isinstance(fam, dict) and isinstance(fam.get("targets"), list):
+                for t in fam["targets"]:
+                    if isinstance(t, dict) and is_owner_id(t.get("to")):
+                        chan = str(t.get("channel", "")).lower()
+                        out.add(f"target|{chan}|{str(t.get('to')).strip()}")
+    return out
+
+
+def assert_only_declared_owners_added(
+    original: dict[str, Any], candidate: dict[str, Any], declared: dict[str, list[str]]
+) -> None:
+    declared_ids = {owner for ids in declared.values() for owner in ids}
+    for item in _layer_ids(candidate) - _layer_ids(original):
+        _, channel, sender = item.split("|", 2)
+        if channel in CHANNELS:
+            ok = sender in declared.get(channel, [])
+        else:
+            ok = sender in declared_ids
+        if not ok:
+            fail("undeclared_sender_would_be_granted")
+
+
 def validate_candidate(
     root: pathlib.Path,
     value: dict[str, Any],
@@ -837,6 +905,9 @@ def main() -> int:
         args.zalo_account_id,
         args.open_zalo_groups,
     )
+    assert_only_declared_owners_added(
+        original, candidate, {"telegram": telegram_ids, "zalouser": zalo_ids}
+    )
     validate_candidate(
         root, candidate, args.container, args.runtime_home, args.runtime_openclaw_root
     )
@@ -850,6 +921,10 @@ def main() -> int:
     print(f"cli_zalo_id_count={len(cli_zalo)}")
     for source, count in sorted(sources.items()):
         print(f"discovered_from[{source}]={count}")
+    undeclared = count_undeclared_privileged_senders(
+        original, {"telegram": telegram_ids, "zalouser": zalo_ids}
+    )
+    print(f"undeclared_privileged_senders={undeclared} (not granted, review manually)")
     for line in no_approval_status(root, original):
         print(line)
     print(f"changes_required={str(bool(changes)).lower()}")
