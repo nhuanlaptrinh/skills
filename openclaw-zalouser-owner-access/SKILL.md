@@ -1,57 +1,99 @@
 ---
 name: openclaw-zalouser-owner-access
-description: Synchronize verified Telegram and Zalo Personal co-owner access for an existing OpenClaw member bot, including DM allowlists, owner commands, elevated tools, default approval authority for Skill Workshop and system-agent proposals, Telegram exec/plugin approvals, exact sender policies, and open Zalo groups without mention. Use when connecting OpenClaw to a Zalo user, adding a cross-channel owner, granting approval authority, or repairing incomplete owner permissions while preserving existing owners and safeguards.
+description: Synchronize every verified Telegram and Zalo Personal owner of an existing OpenClaw member bot. The updater auto-collects all owner IDs already present in the config, gives every owner the five owner layers (ownerAllowFrom, allowFrom, toolsBySender, elevated, approvals), gives Zalo Personal owners the same no-approval execution as Telegram owners, adds Zalo approval forwarding targets, and checks that each owner is recognized in every sessionKey format. Use when connecting OpenClaw to a Zalo user, adding a cross-channel owner, repairing incomplete owner permissions, or making Zalo owners act without approval prompts like Telegram owners, while preserving existing owners and non-owner safeguards.
 ---
 
 # OpenClaw Zalo User Owner Access
 
 Use this skill when a member OpenClaw bot must recognize verified identities on
-Telegram and/or Zalo Personal as co-owners. It updates only owner/policy fields;
-it does not change tokens, providers, models, credentials, sessions, or QR data.
+Telegram and/or Zalo Personal as co-owners. It updates only owner/policy fields
+in `openclaw.json`; it does not change tokens, providers, models, credentials,
+sessions, or QR data.
 
-## Required owner layers
+## Owner standard
 
-- Telegram: channel and account `allowFrom`, `commands.ownerAllowFrom` as
-  `telegram:<id>`, `tools.elevated.allowFrom.telegram`, both top-level and
-  account-level `channels.telegram.execApprovals.approvers`, the account-specific
-  `approvals.exec.targets` and `approvals.plugin.targets` entries, enable plugin
-  approval forwarding with `mode=targets`, and
-  `toolsBySender["channel:telegram:<id>"] = {}`.
-- Zalo Personal: channel `allowFrom`, `commands.ownerAllowFrom` as
-  `zalouser:<id>`, `tools.elevated.allowFrom.zalouser`, and
-  `toolsBySender["channel:zalouser:<id>"] = {}`. If the plugin has account-level
-  Zalo allowlists, synchronize that account too.
-- When an existing Telegram/Zalo account or group has an explicit sender
-  allowlist, add the verified owner to that existing list; never create a new
-  group entry or replace `*`.
-- Keep the canonical `main` agent on `tools.profile: full` and its existing full
-  Gateway Exec policy. Keep the wildcard non-owner deny safeguards, at least
+Every owner ID, on Zalo Personal and on Telegram, gets all five layers:
+
+1. `commands.ownerAllowFrom`: `telegram:<id>` or `zalouser:<id>`.
+2. `allowFrom`: channel DM allowlist, plus the account allowlist when the
+   account exists.
+3. `toolsBySender` on the canonical `main` agent: `channel:telegram:<id>` or
+   `channel:zalouser:<id>`, plus `id:<id>` so the owner is still matched when a
+   session key does not encode the channel.
+4. `tools.elevated.allowFrom.telegram` or `tools.elevated.allowFrom.zalouser`.
+5. Approvals:
+   - Telegram: top-level and account-level
+     `channels.telegram.execApprovals.approvers`, `approvals.exec.targets`,
+     `approvals.plugin.targets`.
+   - Zalo Personal: `approvals.exec.targets` and `approvals.plugin.targets`
+     with a target `{"channel": "zalouser", "to": "<id>", "accountId": "<zalo account>"}`.
+     The Zalo Personal plugin has no `channels.zalouser.execApprovals` block and
+     no native approval buttons. Approval forwarding to targets accepts any
+     deliverable channel, so Zalo owners receive forwarded approval prompts and
+     can answer with `/approve <id> allow-once|deny`.
+
+## No-approval execution for owners
+
+Telegram owners are not asked to approve exec commands because of the agent
+policy, not because of a Telegram-only key:
+
+- The `main` agent has `tools.profile: full` and
+  `tools.exec: {host: gateway, mode: full, strictInlineEval: false}`.
+- The host approvals store keeps agent `main` at `security: full`, `ask: off`.
+- The owner's exact `toolsBySender` entry (`{}` or an `alsoAllow` that includes
+  exec/process) lifts the wildcard non-owner deny, so the owner can run exec,
+  and with `mode: full` / `ask: off` no approval prompt is raised.
+
+The updater gives Zalo owners exactly the same sender policy, so Zalo owners
+run commands without approval prompts like Telegram owners. It requires the
+full exec policy above and stops with `main_full_exec_required` when it is
+missing; fix that first with `set-openclaw-agent-full-exec`. The updater does
+not edit the host approvals store.
+
+An existing owner sender entry that still denies runtime tools is relaxed only
+for those runtime entries; other fields are preserved. Existing owner entries
+that already grant owner tools are left unchanged.
+
+Approvals that OpenClaw requires from everyone, for example persistent
+`system-agent` configuration proposals, still need an explicit decision from an
+owner. Adding approval targets only decides who receives those prompts; it does
+not auto-approve them for any owner.
+
+## Automatic owner discovery
+
+By default the updater collects every owner already present in the config and
+merges any `--telegram-id` / `--zalo-id` values:
+
+- `commands.ownerAllowFrom`: `telegram:<id>`, `zalouser:<id>` (also `zlu:`),
+  and account-qualified `account:<channel>:<accountId>:<id>`.
+- `tools.elevated.allowFrom.telegram` / `.zalouser`: exact numeric IDs.
+- `toolsBySender` keys `channel:telegram:<id>` / `channel:zalouser:<id>` whose
+  policy grants owner tools and whose ID is also a known owner or listed in that
+  channel's elevated/allowFrom lists; `id:<id>` keys are mapped to a channel
+  only when exactly one channel lists that ID.
+
+Wildcards (`*`), names, usernames, and non-numeric entries are never treated as
+owners. Plain channel `allowFrom` lists are not an owner source because they can
+contain non-owner users. Use `--no-discover` to apply only the IDs passed on the
+command line.
+
+Other rules:
+
+- When an existing group has an explicit sender allowlist, add the owner to
+  that existing list; never create a new group entry or replace `*`.
+- When an existing group `toolsBySender` already singles out owners by ID, add
+  the missing owners of that channel with the same owner policy.
+- Keep the canonical `main` agent on `tools.profile: full` and its full Gateway
+  exec policy. Keep the wildcard non-owner deny safeguards, at least
   `group:runtime`, `group:fs`, and `group:messaging`.
 - Preserve the existing Zalo group policy by default. Only when the request
-  explicitly asks to open all Zalo groups without mention, set `groupPolicy:
-  open`, retain `groupAllowFrom: ["*"]`, enable `groups["*"]`, and set
-  `requireMention: false` with `--open-zalo-groups`.
+  explicitly asks to open all Zalo groups without mention, pass
+  `--open-zalo-groups`.
 
 Every verified exact owner synchronized into these layers is approval-authorized
-by default for Skill Workshop lifecycle proposals and persistent `system-agent`
+for Skill Workshop lifecycle proposals and persistent `system-agent`
 configuration proposals on the canonical agent. This authority requires explicit
-approval of each live proposal; it does not set Skill Workshop to auto-apply and
-does not bypass queue, source, agent, summary, expiry, or `allow-once` checks.
-
-There is no separate training-approval identity field in the member policy
-found so far. Owner command authorization plus the Telegram exec/plugin targets
-and the native/bridge `system-agent` route provide the approval authority;
-inspect workspace-specific training rules before adding any additional policy.
-For memory/workspace behavior, also install `sync-openclaw-owner-training`; do
-not treat owner access alone as permission to copy raw conversations into
-memory.
-
-When a configuration proposal originates in a Zalo group, the approval bridge
-accepts it only if that exact group is explicitly enabled in
-`channels.zalouser.groups`; for the current non-native route, approval must
-still be sent by an exact Telegram owner in a direct DM. This transport rule
-does not remove the default approval authority of verified owners; it prevents
-Zalo group participants or non-owner senders from approving.
+approval of each live proposal; it does not set Skill Workshop to auto-apply.
 
 ## Preconditions and safety
 
@@ -60,8 +102,7 @@ Zalo group participants or non-owner senders from approving.
 2. Resolve the host OpenClaw root, container, runtime HOME, Telegram account,
    Zalo account, and canonical `main` agent. Never guess an account when more
    than one is enabled.
-3. Back up `openclaw.json` (and `exec-approvals.json` when Telegram owner
-   tooling is changed) under `/root/_Backups` with mode `0700/0600`.
+3. Back up `openclaw.json` under `/root/_Backups` with mode `0700/0600`.
 4. Quiesce only the existing Gateway process before applying production policy;
    preserve its Supervisor/tmux manager and respawn the same process entry.
 5. Never put real IDs, tokens, cookies, QR payloads, passwords, or private IDs
@@ -69,27 +110,24 @@ Zalo group participants or non-owner senders from approving.
 
 ## Workflow
 
-Use the bundled deterministic updater. It validates a candidate with the
-installed OpenClaw CLI (use `--container` for a Docker member), writes atomically,
-and does not restart the Gateway itself.
+The bundled deterministic updater validates a candidate with the installed
+OpenClaw CLI (use `--container` for a Docker member), writes atomically, and
+does not restart the Gateway itself.
 
-Dry-run:
+Dry-run, without passing any ID (all existing owners are collected):
 
 ```bash
 python3 scripts/update_owner_access.py \
   --openclaw-root /root/Apps/member_vps/docker-users/data/<member>/.openclaw \
   --telegram-account-id <telegram_account> \
-  --telegram-id <telegram_user_id> \
-  --zalo-id <zalo_user_id> \
   --container user-<member> \
   --runtime-home /home/<member> \
   --runtime-openclaw-root /home/<member>/.openclaw \
   --dry-run
 ```
 
-The dry-run preserves existing Zalo group/mention behavior. Add
-`--open-zalo-groups` only for an explicit request to open all Zalo groups and
-disable mention requirements; this is a separate policy decision.
+Add `--telegram-id <telegram_user_id>` or `--zalo-id <zalo_user_id>` (repeatable)
+only to add a new owner that is not yet anywhere in the config.
 
 Apply only after reviewing the dry-run and quiescing the Gateway:
 
@@ -97,8 +135,6 @@ Apply only after reviewing the dry-run and quiescing the Gateway:
 python3 scripts/update_owner_access.py \
   --openclaw-root /root/Apps/member_vps/docker-users/data/<member>/.openclaw \
   --telegram-account-id <telegram_account> \
-  --telegram-id <telegram_user_id> \
-  --zalo-id <zalo_user_id> \
   --container user-<member> \
   --runtime-home /home/<member> \
   --runtime-openclaw-root /home/<member>/.openclaw \
@@ -106,22 +142,31 @@ python3 scripts/update_owner_access.py \
   --apply
 ```
 
-Append `--open-zalo-groups` only when the request explicitly asks to open all
-Zalo groups without mention.
-
-Run `--check` with the same identity/account arguments after the Gateway is
-running. Rerunning `--apply` is idempotent and preserves unrelated owners,
-groups, plugin targets, and deny rules. The updater reports counts and generic
-change names only; it never prints the supplied IDs.
+Run `--check` with the same arguments after the Gateway is running. It exits
+non-zero when changes are still required or when any owner is not recognized in
+some sessionKey format. Rerunning `--apply` is idempotent and preserves
+unrelated owners, groups, plugin targets, and deny rules. The updater reports
+counts and generic change names only; it never prints owner IDs.
 
 OpenClaw `2026.10.6` removed the legacy `skills.workshop.approvalPolicy`
 configuration key. Do not add that retired key while synchronizing owner
-access; current owner approval authority is represented by the supported owner,
-elevated, sender, and approval-target layers above.
+access.
+
+## Session-key recognition check
+
+`--check` (and the candidate check in dry-run) verifies, for every owner, that
+the owner is in `commands.ownerAllowFrom` and that the effective
+`toolsBySender` policy is the owner's own entry, not the wildcard, for:
+
+- per-channel-peer DM: `agent:<agent>:<channel>:direct:<owner>`
+- per-account-channel-peer DM: `agent:<agent>:<channel>:<account>:direct:<owner>`
+- group: `agent:<agent>:<channel>:group:<group>` and group threads
+- main session `agent:<agent>:main` and per-peer DM `agent:<agent>:direct:<peer>`,
+  both with the channel known from the message provider and with the channel
+  unknown (then only `id:<owner>` can match)
+- legacy Zalo DM keys `agent:<agent>:zalouser:group:<owner>`
 
 ## Verification
-
-Run all relevant checks with the member runtime HOME:
 
 ```bash
 docker exec -e HOME=/home/<member> user-<member> openclaw config validate
@@ -132,9 +177,8 @@ python3 scripts/update_owner_access.py ... --check
 
 Confirm one account-level binding to `main`, Telegram and Zalo are
 `configured/running/connected/works`, and the Gateway has exactly one live
-process under its intended manager. Inspect owner/elevated/approval counts and
-exact sender keys without printing credential-bearing config. Ask the owner to
-perform any real command test; do not send messages automatically.
+process under its intended manager. Ask the owner to perform any real command
+test; do not send messages automatically.
 
 ## Rollback
 
@@ -147,4 +191,4 @@ the member confirms stability; never delete credentials or session data.
 ## Resource
 
 - `scripts/update_owner_access.py`: dry-run/apply/check updater for Telegram and
-  Zalo owner policy.
+  Zalo owner policy with automatic owner discovery and sessionKey checks.

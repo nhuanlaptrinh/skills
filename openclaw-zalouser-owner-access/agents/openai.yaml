@@ -1,4 +1,4 @@
 interface:
   display_name: "OpenClaw Zalo Owner Access"
-  short_description: "Grant Telegram and Zalo co-owner access"
-  default_prompt: "Use $openclaw-zalouser-owner-access to grant verified Telegram or Zalo users full guarded owner access."
+  short_description: "Sync all Telegram and Zalo owners with no-approval parity"
+  default_prompt: "Use $openclaw-zalouser-owner-access to collect every Telegram and Zalo owner and grant each one all five owner layers, including no-approval execution for Zalo owners."

@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Synchronize verified Telegram and Zalo owner identities in OpenClaw config."""
+"""Synchronize verified Telegram and Zalo owner identities in OpenClaw config.
+
+Every owner (all Zalo Personal and Telegram owner IDs found in the config plus
+any IDs passed on the command line) receives the same five owner layers:
+ownerAllowFrom, allowFrom, toolsBySender, elevated and approvals. Owners on
+Zalo Personal get the same no-approval execution as owners on Telegram.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +15,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import stat
 import subprocess
@@ -22,6 +29,11 @@ NON_OWNER_DENY = {
     "group:messaging",
 }
 
+CHANNELS = ("telegram", "zalouser")
+CHANNEL_LABEL = {"telegram": "Telegram", "zalouser": "Zalo"}
+ID_RE = re.compile(r"^\d{5,25}$")
+RUNTIME_TOOLS = {"exec", "process", "group:runtime", "bash", "*"}
+
 
 def fail(message: str) -> "NoReturn":
     raise SystemExit(f"error={message}")
@@ -29,13 +41,21 @@ def fail(message: str) -> "NoReturn":
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Add verified Telegram/Zalo co-owners without replacing existing policy."
+        description=(
+            "Synchronize every Telegram/Zalo owner (auto-collected from the config, "
+            "plus optional --telegram-id/--zalo-id) into all owner layers."
+        )
     )
     parser.add_argument("--openclaw-root", required=True)
     parser.add_argument("--telegram-id", action="append", default=[])
     parser.add_argument("--zalo-id", action="append", default=[])
     parser.add_argument("--telegram-account-id")
     parser.add_argument("--zalo-account-id", default="default")
+    parser.add_argument(
+        "--no-discover",
+        action="store_true",
+        help="Only use IDs passed on the command line (legacy behaviour).",
+    )
     parser.add_argument(
         "--open-zalo-groups",
         action="store_true",
@@ -88,10 +108,16 @@ def ensure_list(parent: dict[str, Any], key: str) -> list[Any]:
 
 
 def append_unique(values: list[Any], value: Any) -> bool:
-    if value in values:
+    if value in values or str(value) in [str(v) for v in values]:
         return False
     values.append(value)
     return True
+
+
+def is_owner_id(value: Any) -> bool:
+    return isinstance(value, (str, int)) and not isinstance(value, bool) and bool(
+        ID_RE.match(str(value).strip())
+    )
 
 
 def sync_existing_group_allowlists(
@@ -99,7 +125,11 @@ def sync_existing_group_allowlists(
 ) -> None:
     """Add an owner only to group allowlists that already exist."""
     group_allow = scope.get("groupAllowFrom")
-    if isinstance(group_allow, list) and append_unique(group_allow, owner):
+    if (
+        isinstance(group_allow, list)
+        and "*" not in [str(v) for v in group_allow]
+        and append_unique(group_allow, owner)
+    ):
         changes.append(f"add {label} group owner allowFrom")
     groups = scope.get("groups")
     if not isinstance(groups, dict):
@@ -115,11 +145,25 @@ def sync_existing_group_allowlists(
 def validate_ids(values: list[str], label: str) -> list[str]:
     output: list[str] = []
     for value in values:
-        if not value.isdigit() or len(value) < 5 or len(value) > 25:
+        value = value.strip()
+        if not ID_RE.match(value):
             fail(f"invalid_{label}_id_at_index:{len(output)}")
         if value not in output:
             output.append(value)
     return output
+
+
+def agent_entries(config: dict[str, Any]) -> list[dict[str, Any]]:
+    agents = config.get("agents")
+    if not isinstance(agents, dict):
+        return []
+    entries = agents.get("list")
+    if isinstance(entries, list):
+        return [e for e in entries if isinstance(e, dict)]
+    by_id = agents.get("entries")
+    if isinstance(by_id, dict):
+        return [e for e in by_id.values() if isinstance(e, dict)]
+    return []
 
 
 def find_main(config: dict[str, Any]) -> dict[str, Any]:
@@ -159,14 +203,245 @@ def infer_telegram_account(config: dict[str, Any], requested: str | None) -> str
     return enabled[0] if len(enabled) == 1 else None
 
 
+# --------------------------------------------------------------------------
+# Owner discovery
+# --------------------------------------------------------------------------
+
+
+def parse_owner_entry(entry: Any) -> tuple[str, str] | None:
+    """Return (channel, id) for ownerAllowFrom entries such as telegram:<id>,
+    zalouser:<id>, zlu:<id> or account:<channel>:<accountId>:<id>."""
+    text = str(entry).strip()
+    parts = text.split(":")
+    if len(parts) == 4 and parts[0].lower() == "account":
+        channel, sender = parts[1].lower(), parts[3].strip()
+    elif len(parts) == 2:
+        channel, sender = parts[0].lower(), parts[1].strip()
+    else:
+        return None
+    if channel in ("zlu", "zalo", "zalo-user", "zalopersonal"):
+        channel = "zalouser"
+    if channel in ("tg",):
+        channel = "telegram"
+    if channel not in CHANNELS or not ID_RE.match(sender):
+        return None
+    return channel, sender
+
+
+def sender_key_owner(key: Any) -> tuple[str | None, str] | None:
+    """Parse toolsBySender keys channel:<chan>:<id> and id:<id>."""
+    text = str(key).strip()
+    if text.startswith("channel:"):
+        rest = text[len("channel:"):]
+        chan, _, sender = rest.partition(":")
+        chan = chan.lower()
+        if chan == "zlu":
+            chan = "zalouser"
+        if chan in CHANNELS and ID_RE.match(sender):
+            return chan, sender
+        return None
+    if text.startswith("id:"):
+        sender = text[3:].strip()
+        if ID_RE.match(sender):
+            return None, sender
+    return None
+
+
+def policy_grants_owner_tools(policy: Any) -> bool:
+    """A sender policy is owner-like when it lifts the non-owner wildcard deny."""
+    if not isinstance(policy, dict):
+        return False
+    deny = {str(v) for v in policy.get("deny", []) if isinstance(policy.get("deny"), list)}
+    if policy == {}:
+        return True
+    also = policy.get("alsoAllow")
+    allow = policy.get("allow")
+    granted = set()
+    for lst in (also, allow):
+        if isinstance(lst, list):
+            granted |= {str(v) for v in lst}
+    if granted & RUNTIME_TOOLS and not (deny & RUNTIME_TOOLS):
+        return True
+    return False
+
+
+def iter_tools_by_sender(config: dict[str, Any]):
+    tools = config.get("tools")
+    if isinstance(tools, dict) and isinstance(tools.get("toolsBySender"), dict):
+        yield tools["toolsBySender"]
+    for agent in agent_entries(config):
+        atools = agent.get("tools")
+        if isinstance(atools, dict) and isinstance(atools.get("toolsBySender"), dict):
+            yield atools["toolsBySender"]
+
+
+def discover_owners(config: dict[str, Any]) -> tuple[dict[str, list[str]], dict[str, int]]:
+    found: dict[str, list[str]] = {c: [] for c in CHANNELS}
+    sources: dict[str, int] = {}
+
+    def add(channel: str, owner: str, source: str) -> None:
+        if owner not in found[channel]:
+            found[channel].append(owner)
+            sources[source] = sources.get(source, 0) + 1
+
+    commands = config.get("commands")
+    owners = commands.get("ownerAllowFrom") if isinstance(commands, dict) else None
+    if isinstance(owners, list):
+        for entry in owners:
+            parsed = parse_owner_entry(entry)
+            if parsed:
+                add(parsed[0], parsed[1], "commands.ownerAllowFrom")
+
+    # id:<id> sender keys carry no channel; resolve them through known owners or
+    # through the channel elevated/allowFrom lists.
+    elevated = config.get("tools", {}).get("elevated", {}) if isinstance(config.get("tools"), dict) else {}
+    elevated_allow = elevated.get("allowFrom", {}) if isinstance(elevated, dict) else {}
+    channels = config.get("channels", {}) if isinstance(config.get("channels"), dict) else {}
+
+    def in_list(lst: Any, owner: str) -> bool:
+        return isinstance(lst, list) and owner in [str(v).strip() for v in lst]
+
+    def channel_lists(channel: str) -> list[Any]:
+        lists: list[Any] = []
+        if isinstance(elevated_allow, dict):
+            lists.append(elevated_allow.get(channel))
+        conf = channels.get(channel)
+        if isinstance(conf, dict):
+            lists.append(conf.get("allowFrom"))
+            accounts = conf.get("accounts")
+            if isinstance(accounts, dict):
+                for acc in accounts.values():
+                    if isinstance(acc, dict):
+                        lists.append(acc.get("allowFrom"))
+        return lists
+
+    pending_id_keys: list[str] = []
+    for tbs in iter_tools_by_sender(config):
+        for key, policy in tbs.items():
+            parsed = sender_key_owner(key)
+            if not parsed or not policy_grants_owner_tools(policy):
+                continue
+            channel, sender = parsed
+            if channel is None:
+                pending_id_keys.append(sender)
+                continue
+            # channel-scoped sender key: owner-scoped only if the same ID is a
+            # known owner or is on that channel's elevated/allowFrom owner lists.
+            if sender in found[channel] or any(in_list(l, sender) for l in channel_lists(channel)):
+                add(channel, sender, "toolsBySender")
+
+    # elevated allowFrom is owner-scoped by design; only exact numeric IDs.
+    if isinstance(elevated_allow, dict):
+        for channel in CHANNELS:
+            lst = elevated_allow.get(channel)
+            if isinstance(lst, list):
+                for value in lst:
+                    if is_owner_id(value):
+                        add(channel, str(value).strip(), "tools.elevated.allowFrom")
+
+    for sender in pending_id_keys:
+        for channel in CHANNELS:
+            if sender in found[channel]:
+                break
+        else:
+            matches = [c for c in CHANNELS if any(in_list(l, sender) for l in channel_lists(c))]
+            if len(matches) == 1:
+                add(matches[0], sender, "toolsBySender.id")
+    return found, sources
+
+
+# --------------------------------------------------------------------------
+# Transform
+# --------------------------------------------------------------------------
+
+
+def target_present(targets: list[Any], channel: str, owner: str, account_id: str | None) -> bool:
+    return any(
+        isinstance(item, dict)
+        and item.get("channel") == channel
+        and str(item.get("to")) == owner
+        and (account_id is None or item.get("accountId") in (None, account_id))
+        for item in targets
+    )
+
+
+def grant_sender_policy(
+    sender: dict[str, Any], key: str, changes: list[str], label: str
+) -> None:
+    current = sender.get(key)
+    if current is None:
+        sender[key] = {}
+        changes.append(f"grant exact {label} owner sender policy")
+        return
+    if not isinstance(current, dict):
+        fail("expected_object:toolsBySender_entry")
+    if policy_grants_owner_tools(current):
+        return
+    # Existing entry still restricts runtime tools: lift only those denies.
+    deny = current.get("deny")
+    if isinstance(deny, list):
+        kept = [d for d in deny if str(d) not in RUNTIME_TOOLS]
+        if kept != deny:
+            if kept:
+                current["deny"] = kept
+            else:
+                current.pop("deny")
+            changes.append(f"lift runtime deny for exact {label} owner sender policy")
+    if not policy_grants_owner_tools(current):
+        also = current.get("alsoAllow")
+        if also is None:
+            current["alsoAllow"] = ["exec", "process"]
+        elif isinstance(also, list):
+            for tool in ("exec", "process"):
+                append_unique(also, tool)
+        changes.append(f"allow exec for exact {label} owner sender policy")
+
+
+def sync_group_sender_policies(
+    scope: dict[str, Any], channel: str, owners: list[str], changes: list[str], label: str
+) -> None:
+    """In existing group toolsBySender maps that single out owners by id, make
+    sure every owner of this channel is listed with the same owner policy."""
+    groups = scope.get("groups")
+    if not isinstance(groups, dict):
+        return
+    for group in groups.values():
+        if not isinstance(group, dict):
+            continue
+        tbs = group.get("toolsBySender")
+        if not isinstance(tbs, dict):
+            continue
+        template_key = None
+        for key, policy in tbs.items():
+            parsed = sender_key_owner(key)
+            if parsed and policy_grants_owner_tools(policy):
+                template_key = key
+                break
+        if template_key is None:
+            continue
+        for owner in owners:
+            keys = [f"channel:{channel}:{owner}", f"id:{owner}"]
+            if any(k in tbs for k in keys):
+                for k in keys:
+                    if k in tbs and not policy_grants_owner_tools(tbs[k]):
+                        grant_sender_policy(tbs, k, changes, f"{label} group")
+                continue
+            prefix = "id:" if str(template_key).startswith("id:") else f"channel:{channel}:"
+            new_key = f"{prefix}{owner}"
+            tbs[new_key] = copy.deepcopy(tbs[template_key])
+            changes.append(f"add {label} group owner sender policy")
+
+
 def transform(
     original: dict[str, Any], telegram_ids: list[str], zalo_ids: list[str], telegram_account_id: str | None,
     zalo_account_id: str, open_zalo_groups: bool,
 ) -> tuple[dict[str, Any], list[str]]:
     updated = copy.deepcopy(original)
     changes: list[str] = []
+    owners_by_channel = {"telegram": telegram_ids, "zalouser": zalo_ids}
 
     channels = ensure_dict(updated, "channels")
+
     if telegram_ids:
         if not telegram_account_id:
             fail("telegram_account_id_required")
@@ -209,25 +484,14 @@ def transform(
             if append_unique(elevated_telegram, owner):
                 changes.append("add Telegram elevated owner")
             target = {"channel": "telegram", "to": owner, "accountId": telegram_account_id}
-            if not any(
-                isinstance(item, dict)
-                and item.get("channel") == "telegram"
-                and str(item.get("to")) == owner
-                and item.get("accountId") == telegram_account_id
-                for item in targets
-            ):
+            if not target_present(targets, "telegram", owner, telegram_account_id):
                 targets.append(target)
                 changes.append("add Telegram plugin approval target")
-            if not any(
-                isinstance(item, dict)
-                and item.get("channel") == "telegram"
-                and str(item.get("to")) == owner
-                and item.get("accountId") == telegram_account_id
-                for item in exec_targets
-            ):
-                exec_targets.append(target)
+            if not target_present(exec_targets, "telegram", owner, telegram_account_id):
+                exec_targets.append(dict(target))
                 changes.append("add Telegram exec approval target")
             sync_existing_group_allowlists(account, owner, changes, "Telegram account")
+            sync_existing_group_allowlists(telegram, owner, changes, "Telegram")
 
     if zalo_ids:
         zalo = ensure_dict(channels, "zalouser")
@@ -258,8 +522,23 @@ def transform(
         commands = ensure_dict(updated, "commands")
         owner_allow = ensure_list(commands, "ownerAllowFrom")
         elevated = ensure_dict(ensure_dict(updated, "tools"), "elevated")
+        if elevated.get("enabled") is False:
+            fail("tools_elevated_disabled")
         elevated_allow = ensure_dict(elevated, "allowFrom")
         elevated_zalo = ensure_list(elevated_allow, "zalouser")
+        # Zalo Personal has no channels.zalouser.execApprovals block; approval
+        # forwarding targets accept any deliverable channel, including zalouser.
+        approval_root = ensure_dict(updated, "approvals")
+        exec_approval = ensure_dict(approval_root, "exec")
+        exec_targets = ensure_list(exec_approval, "targets")
+        plugin = ensure_dict(approval_root, "plugin")
+        plugin_targets = ensure_list(plugin, "targets")
+        if plugin.get("enabled") is not True:
+            plugin["enabled"] = True
+            changes.append("enable plugin approval forwarding")
+        if plugin.get("mode") != "targets":
+            plugin["mode"] = "targets"
+            changes.append("route plugin approvals to exact targets")
 
         for owner in zalo_ids:
             if append_unique(dm_allow, owner):
@@ -270,6 +549,12 @@ def transform(
                 changes.append("add Zalo owner command permission")
             if append_unique(elevated_zalo, owner):
                 changes.append("add Zalo elevated owner")
+            if not target_present(exec_targets, "zalouser", owner, zalo_account_id):
+                exec_targets.append({"channel": "zalouser", "to": owner, "accountId": zalo_account_id})
+                changes.append("add Zalo exec approval target")
+            if not target_present(plugin_targets, "zalouser", owner, zalo_account_id):
+                plugin_targets.append({"channel": "zalouser", "to": owner, "accountId": zalo_account_id})
+                changes.append("add Zalo plugin approval target")
             sync_existing_group_allowlists(zalo, owner, changes, "Zalo")
             if isinstance(zalo_account, dict):
                 sync_existing_group_allowlists(zalo_account, owner, changes, "Zalo account")
@@ -292,18 +577,173 @@ def transform(
     for required in sorted(NON_OWNER_DENY):
         if append_unique(deny, required):
             changes.append("preserve non-owner safeguard")
-    for owner in telegram_ids:
-        key = f"channel:telegram:{owner}"
-        if sender.get(key) != {}:
-            sender[key] = {}
-            changes.append("grant exact Telegram owner sender policy")
-    for owner in zalo_ids:
-        key = f"channel:zalouser:{owner}"
-        if sender.get(key) != {}:
-            sender[key] = {}
-            changes.append("grant exact Zalo owner sender policy")
+    for channel, ids in owners_by_channel.items():
+        label = CHANNEL_LABEL[channel]
+        for owner in ids:
+            grant_sender_policy(sender, f"channel:{channel}:{owner}", changes, label)
+            # id:<owner> covers session keys that do not encode the channel
+            # (agent:<id>:main, agent:<id>:direct:<peer>) when the runtime does
+            # not pass the message provider.
+            if f"id:{owner}" in sender or not any(
+                other != channel and owner in owners_by_channel[other] for other in CHANNELS
+            ):
+                grant_sender_policy(sender, f"id:{owner}", changes, label)
+        conf = channels.get(channel)
+        if isinstance(conf, dict):
+            sync_group_sender_policies(conf, channel, ids, changes, label)
+            accounts = conf.get("accounts")
+            if isinstance(accounts, dict):
+                for acc in accounts.values():
+                    if isinstance(acc, dict):
+                        sync_group_sender_policies(acc, channel, ids, changes, f"{label} account")
 
     return updated, changes
+
+
+# --------------------------------------------------------------------------
+# Session-key recognition check
+# --------------------------------------------------------------------------
+
+
+def parse_session_route(session_key: str) -> tuple[str | None, str | None, str | None]:
+    """Mirror OpenClaw parseSessionDeliveryRoute. Returns (channel, peerKind, peerId)."""
+    base = session_key
+    idx = base.rfind(":thread:")
+    if idx > 0:
+        base = base[:idx]
+    parts = base.split(":")
+    if parts and parts[0] == "agent":
+        if len(parts) < 3:
+            return None, None, None
+        rest = parts[2:]
+    else:
+        rest = parts
+    if rest[0] == "agent" or len(rest) < 3:
+        return None, None, None
+    channel = rest[0].lower()
+    if len(rest) >= 4 and rest[2] in ("direct", "dm"):
+        return channel, rest[2], ":".join(rest[3:])
+    return channel, rest[1], ":".join(rest[2:])
+
+
+def match_sender_policy(
+    tbs: dict[str, Any], channel: str | None, sender: str
+) -> tuple[str | None, Any]:
+    if channel:
+        key = f"channel:{channel}:{sender}"
+        if key in tbs:
+            return key, tbs[key]
+    key = f"id:{sender}"
+    if key in tbs:
+        return key, tbs[key]
+    if "*" in tbs:
+        return "*", tbs["*"]
+    return None, None
+
+
+def session_key_formats(
+    channel: str, owner: str, account_id: str | None, dm_scope: str | None
+) -> list[tuple[str, str, str | None]]:
+    """Return (format name, session key, channel known from provider?)."""
+    acct = account_id or "default"
+    formats = [
+        ("per-channel-peer DM", f"agent:main:{channel}:direct:{owner}", channel),
+        ("per-account-channel-peer DM", f"agent:main:{channel}:{acct}:direct:{owner}", channel),
+        ("group", f"agent:main:{channel}:group:1000000001", channel),
+        ("group thread", f"agent:main:{channel}:group:1000000001:thread:2000000002", channel),
+        ("main session (provider known)", "agent:main:main", channel),
+        ("main session (provider unknown)", "agent:main:main", None),
+        ("per-peer DM (provider known)", f"agent:main:direct:{owner}", channel),
+        ("per-peer DM (provider unknown)", f"agent:main:direct:{owner}", None),
+    ]
+    if channel == "zalouser":
+        formats.append(("legacy Zalo DM", f"agent:main:zalouser:group:{owner}", channel))
+    return formats
+
+
+def check_session_keys(
+    config: dict[str, Any], owners_by_channel: dict[str, list[str]],
+    telegram_account_id: str | None, zalo_account_id: str,
+) -> tuple[bool, list[str]]:
+    lines: list[str] = []
+    ok = True
+    agent = find_main(config)
+    agent_tbs = agent.get("tools", {}).get("toolsBySender", {})
+    global_tbs = config.get("tools", {}).get("toolsBySender", {})
+    owner_allow = [str(v) for v in config.get("commands", {}).get("ownerAllowFrom", []) or []]
+    dm_scope = (config.get("session") or {}).get("dmScope")
+    lines.append(f"session_dm_scope={dm_scope or 'default(main)'}")
+    for channel, ids in owners_by_channel.items():
+        account = telegram_account_id if channel == "telegram" else zalo_account_id
+        for index, owner in enumerate(ids):
+            recognized = any(
+                (p := parse_owner_entry(e)) is not None and p == (channel, owner) for e in owner_allow
+            )
+            if not recognized:
+                ok = False
+            lines.append(
+                f"owner={CHANNEL_LABEL[channel]}#{index + 1} ownerAllowFrom={'ok' if recognized else 'missing'}"
+            )
+            for name, key, provider in session_key_formats(channel, owner, account, dm_scope):
+                route_channel, _, _ = parse_session_route(key)
+                effective = route_channel or provider
+                source = "agent"
+                matched_key, policy = match_sender_policy(agent_tbs, effective, owner)
+                if matched_key is None and isinstance(global_tbs, dict):
+                    matched_key, policy = match_sender_policy(global_tbs, effective, owner)
+                    source = "global"
+                good = matched_key is not None and matched_key != "*" and policy_grants_owner_tools(policy)
+                if not good:
+                    ok = False
+                shown = "none" if matched_key is None else (
+                    "*" if matched_key == "*" else matched_key.split(":")[0] + ":owner"
+                    if matched_key.startswith("id:") else "channel:" + channel + ":owner"
+                )
+                lines.append(
+                    f"  sessionkey[{name}] channel={effective or 'unknown'} "
+                    f"toolsBySender={shown}({source}) {'ok' if good else 'FAIL'}"
+                )
+    return ok, lines
+
+
+def no_approval_status(root: pathlib.Path, config: dict[str, Any]) -> list[str]:
+    """Report the exec approval posture that decides whether owners are prompted."""
+    lines = []
+    agent = find_main(config)
+    exec_cfg = agent.get("tools", {}).get("exec", {})
+    lines.append(
+        "exec_policy=host:%s,mode:%s,strictInlineEval:%s"
+        % (exec_cfg.get("host"), exec_cfg.get("mode"), exec_cfg.get("strictInlineEval"))
+    )
+    legacy = root / "exec-approvals.json"
+    lines.append(f"legacy_exec_approvals_file={'present' if legacy.exists() else 'absent'}")
+    return lines
+
+
+# --------------------------------------------------------------------------
+# Validation / IO
+# --------------------------------------------------------------------------
+
+
+def parse_validation_report(output: str) -> dict[str, Any] | None:
+    """Parse `openclaw config validate --json`, tolerating warning lines before it."""
+    try:
+        value = json.loads(output)
+        return value if isinstance(value, dict) else None
+    except json.JSONDecodeError:
+        pass
+    start = output.find("\n{")
+    if start < 0:
+        start = output.find("{")
+    else:
+        start += 1
+    if start < 0:
+        return None
+    try:
+        value = json.loads(output[start:])
+    except json.JSONDecodeError:
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def validate_candidate(
@@ -339,9 +779,8 @@ def validate_candidate(
         )
         if result.returncode != 0:
             fail("candidate_schema_validation_failed")
-        try:
-            report = json.loads(result.stdout)
-        except json.JSONDecodeError:
+        report = parse_validation_report(result.stdout)
+        if report is None:
             fail("candidate_schema_validation_unreadable")
         if report.get("valid") is not True:
             fail("candidate_schema_validation_failed")
@@ -369,13 +808,26 @@ def atomic_write(path: pathlib.Path, value: dict[str, Any]) -> None:
 
 def main() -> int:
     args = parse_args()
-    if not (args.telegram_id or args.zalo_id):
-        fail("at_least_one_owner_id_required")
-    telegram_ids = validate_ids(args.telegram_id, "telegram")
-    zalo_ids = validate_ids(args.zalo_id, "zalo")
+    cli_telegram = validate_ids(args.telegram_id, "telegram")
+    cli_zalo = validate_ids(args.zalo_id, "zalo")
     root = pathlib.Path(args.openclaw_root).expanduser().resolve()
     path = root / "openclaw.json"
     original = load_json(path)
+
+    discovered, sources = ({c: [] for c in CHANNELS}, {})
+    if not args.no_discover:
+        discovered, sources = discover_owners(original)
+    telegram_ids = list(discovered["telegram"])
+    zalo_ids = list(discovered["zalouser"])
+    for owner in cli_telegram:
+        if owner not in telegram_ids:
+            telegram_ids.append(owner)
+    for owner in cli_zalo:
+        if owner not in zalo_ids:
+            zalo_ids.append(owner)
+    if not (telegram_ids or zalo_ids):
+        fail("no_owner_ids_found")
+
     account_id = infer_telegram_account(original, args.telegram_account_id)
     candidate, changes = transform(
         original,
@@ -391,14 +843,46 @@ def main() -> int:
 
     mode = "check" if args.check else "apply" if args.apply else "dry-run"
     print(f"mode={mode}")
+    print(f"discovery={'off' if args.no_discover else 'on'}")
     print(f"telegram_owner_count={len(telegram_ids)}")
     print(f"zalo_owner_count={len(zalo_ids)}")
+    print(f"cli_telegram_id_count={len(cli_telegram)}")
+    print(f"cli_zalo_id_count={len(cli_zalo)}")
+    for source, count in sorted(sources.items()):
+        print(f"discovered_from[{source}]={count}")
+    for line in no_approval_status(root, original):
+        print(line)
     print(f"changes_required={str(bool(changes)).lower()}")
+    summary: dict[str, int] = {}
     for change in changes:
-        print(f"change={change}")
+        summary[change] = summary.get(change, 0) + 1
+    for change, count in summary.items():
+        print(f"change={change} count={count}")
 
     if args.check:
-        return 1 if changes else 0
+        # Check the current file, not the candidate: report what is live now.
+        ok, lines = check_session_keys(
+            original, {"telegram": telegram_ids, "zalouser": zalo_ids}, account_id, args.zalo_account_id
+        )
+        for line in lines:
+            print(line)
+        # Also report whether the candidate would pass, to show remaining gaps.
+        cand_ok, _ = check_session_keys(
+            candidate, {"telegram": telegram_ids, "zalouser": zalo_ids}, account_id, args.zalo_account_id
+        )
+        print(f"sessionkey_check={'pass' if ok else 'fail'}")
+        print(f"sessionkey_check_after_sync={'pass' if cand_ok else 'fail'}")
+        return 1 if (changes or not ok) else 0
+
+    ok, lines = check_session_keys(
+        candidate, {"telegram": telegram_ids, "zalouser": zalo_ids}, account_id, args.zalo_account_id
+    )
+    print(f"candidate_sessionkey_check={'pass' if ok else 'fail'}")
+    if not ok:
+        for line in lines:
+            print(line)
+        fail("candidate_sessionkey_check_failed")
+
     if not args.apply:
         return 0
     if not args.backup_dir:
@@ -425,4 +909,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
