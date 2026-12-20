@@ -7,7 +7,7 @@ description: Cài đặt, tạo, cấu hình, vận hành hoặc sửa trợ lý
 
 ## Chính sách model — 2026-10-29
 
-- Với Token Codex, dùng đúng ba ID API hội thoại/suy luận: `gpt-6.2-sol`, `GPT-6.1-terra`, `gpt-6.2-astra`. Mặc định khi cài mới hoặc không chỉ định model là `gpt-6.2-sol`.
+- Với Token Codex, dùng đúng ba ID API hội thoại/suy luận: `gpt-6.2-sol`, `GPT-6.1-terra`, `gpt-6.3-astra`. Mặc định khi cài mới hoặc không chỉ định model là `gpt-6.2-sol`.
 - Primary, fallback và lựa chọn trong wizard chỉ lấy từ danh sách này; không tự dùng alias/model cũ hoặc bật DeepSeek dù môi trường có key. Giữ provider hiện có và ghép `<provider>/<model-id>` đúng case.
 - Trước khi apply, xác minh model đích trong `/v1/models` của provider thực tế; nếu không có thì dừng, không tự đổi tên hay chọn model ngoài danh sách. Chỉ cấu hình hiểu ảnh khi đã kiểm tra backend hỗ trợ.
 - Đây là chính sách chọn model, không phải quyền tự đổi runtime đang chạy. Không đổi model STT/TTS/tạo ảnh thành model chat; các tính năng media chuyên dụng giữ workflow và kiểm tra riêng.
@@ -307,8 +307,8 @@ Khi task dùng skill này để tạo **trợ lý OpenClaw**, container nền ch
           "maxTokens": 4096
         },
         {
-          "id": "gpt-6.2-astra",
-          "name": "gpt-6.2-astra",
+          "id": "gpt-6.3-astra",
+          "name": "gpt-6.3-astra",
           "input": ["text", "image"],
           "maxTokens": 4096
         }
@@ -327,7 +327,7 @@ Khi task dùng skill này để tạo **trợ lý OpenClaw**, container nền ch
     "models": {
       "token-codex/gpt-6.2-sol": {},
       "token-codex/GPT-6.1-terra": {},
-      "token-codex/gpt-6.2-astra": {}
+      "token-codex/gpt-6.3-astra": {}
     }
   }
 }
@@ -450,7 +450,7 @@ Khi tạo VPS thành viên mới, thực hiện theo đúng thứ tự:
 
 ## Chuẩn bị Token Codex trước member VPS
 
-API key Token Codex là bắt buộc cho member OpenClaw đầy đủ. Ưu tiên nhận qua `TOKEN_CODEX_API_KEY`; chấp nhận `CUSTOM_PROVIDER_API_KEY` để tương thích. Không yêu cầu email nếu người dùng đã cung cấp API key hợp lệ. Ba model được chấp nhận duy nhất là `gpt-6.2-sol`, `GPT-6.1-terra` và `gpt-6.2-astra`; phải giữ nguyên chữ hoa, chữ thường và dấu chấm.
+API key Token Codex là bắt buộc cho member OpenClaw đầy đủ. Ưu tiên nhận qua `TOKEN_CODEX_API_KEY`; chấp nhận `CUSTOM_PROVIDER_API_KEY` để tương thích. Không yêu cầu email nếu người dùng đã cung cấp API key hợp lệ. Ba model được chấp nhận duy nhất là `gpt-6.2-sol`, `GPT-6.1-terra` và `gpt-6.3-astra`; phải giữ nguyên chữ hoa, chữ thường và dấu chấm.
 
 Kiểm tra key không lộ secret:
 
@@ -463,7 +463,7 @@ fetch('https://codex.anhlaptrinh.vn/v1/models', {
 }).then(async (response) => {
   const payload = response.ok ? await response.json() : {};
   const models = Array.isArray(payload.data) ? payload.data : [];
-  const required = ['gpt-6.2-sol', 'GPT-6.1-terra', 'gpt-6.2-astra'];
+  const required = ['gpt-6.2-sol', 'GPT-6.1-terra', 'gpt-6.3-astra'];
   const available = new Set(models.map((item) => String(item?.id ?? item)));
   const missing = required.filter((model) => !available.has(model));
   console.log(`models_http=${response.status} missing_count=${missing.length}`);
@@ -481,7 +481,7 @@ Nếu cần tạo tài khoản/key mới, chỉ chạy provisioning backend sau 
 
 Dùng API tương thích OpenAI cho OpenClaw, Codex trong Antigravity, Hermes Agent và mã nguồn riêng. Khi skill này cấu hình Token Codex, bắt buộc giữ nguyên các giá trị sau:
 
-- **3 MODEL ĐƯỢC CHẤP NHẬN:** `gpt-6.2-sol`, `GPT-6.1-terra`, `gpt-6.2-astra`.
+- **3 MODEL ĐƯỢC CHẤP NHẬN:** `gpt-6.2-sol`, `GPT-6.1-terra`, `gpt-6.3-astra`.
 - **Base URL:** `https://codex.anhlaptrinh.vn/v1`.
 - **API:** `openai-completions`.
 - **API key:** chỉ đọc từ biến môi trường `TOKEN_CODEX_API_KEY`; không ghi key thật vào source, config mẫu, log, tài liệu hoặc câu trả lời.
@@ -683,7 +683,7 @@ Provider sau khi container tồn tại phải dùng:
 - `TOKEN_CODEX_API_KEY` hoặc `CUSTOM_PROVIDER_API_KEY`: API key thật, chỉ ghi vào config member, không in ra log.
 - Provider ID: `token-codex`.
 - Base URL: `https://codex.anhlaptrinh.vn/v1`.
-- Model IDs: `gpt-6.2-sol`, `GPT-6.1-terra`, `gpt-6.2-astra`.
+- Model IDs: `gpt-6.2-sol`, `GPT-6.1-terra`, `gpt-6.3-astra`.
 - Model input: `text+image`.
 - `maxTokens`: `4096`.
 
@@ -1223,7 +1223,7 @@ config.agents.defaults.model = { primary: 'token-codex/gpt-6.2-sol' };
 config.agents.defaults.imageModel = { primary: 'token-codex/gpt-6.2-sol' };
 // Token Codex is configured for chat/vision input, not image generation.
 // Set mediaModels.image only after a real image-generation provider is ready.
-const modelIds = ['gpt-6.2-sol', 'GPT-6.1-terra', 'gpt-6.2-astra'];
+const modelIds = ['gpt-6.2-sol', 'GPT-6.1-terra', 'gpt-6.3-astra'];
 config.agents.defaults.models = Object.fromEntries(modelIds.map((id) => [`token-codex/${id}`, config.agents.defaults.models?.[`token-codex/${id}`] || {}]));
 config.models ??= {};
 config.models.mode = 'merge';
@@ -1278,7 +1278,7 @@ docker exec user-<ten_user> sh -lc '
   set +a
   HOME=/root node <<'"'"'NODE'"'"'
 const apiKey = process.env.TOKEN_CODEX_API_KEY;
-const models = ['gpt-6.2-sol', 'GPT-6.1-terra', 'gpt-6.2-astra'];
+const models = ['gpt-6.2-sol', 'GPT-6.1-terra', 'gpt-6.3-astra'];
 if (!apiKey) throw new Error('Thiếu TOKEN_CODEX_API_KEY');
 (async () => {
   let failed = false;

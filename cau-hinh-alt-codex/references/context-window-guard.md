@@ -4,7 +4,7 @@ Khắc phục triệt để lỗi tràn cửa sổ ngữ cảnh `[400]: ... [inp
 
 ## Cơ Chế Gây Lỗi Cần Nắm
 
-1. **Bước nhảy token vượt trần trước khi kịp nén**: Catalog mặc định (`models_cache.json`) thường đặt `effective_context_window_percent = 95` (ví dụ `475.000 / 500.000` cho dòng `gpt-6.2-sol` / `GPT-6.1-terra`, hoặc `258.400 / 272.000` cho dòng `gpt-6.2-astra`) và chỉ kiểm tra tổng token từ lượt trả lời *trước đó*. Nếu chưa khóa `model_auto_compact_token_limit` đủ thấp và chưa giới hạn `tool_output_token_limit`, một lượt gửi kèm ảnh độ phân giải gốc (`supports_image_detail_original = true`) hoặc đọc nhiều file lớn sẽ vọt thẳng qua trần cứng `500.000` / `272.000` trước khi model bắt đầu sampling.
+1. **Bước nhảy token vượt trần trước khi kịp nén**: Catalog mặc định (`models_cache.json`) thường đặt `effective_context_window_percent = 95` (ví dụ `475.000 / 500.000` cho dòng `gpt-6.2-sol` / `GPT-6.1-terra`, hoặc `258.400 / 272.000` cho dòng `gpt-6.3-astra`) và chỉ kiểm tra tổng token từ lượt trả lời *trước đó*. Nếu chưa khóa `model_auto_compact_token_limit` đủ thấp và chưa giới hạn `tool_output_token_limit`, một lượt gửi kèm ảnh độ phân giải gốc (`supports_image_detail_original = true`) hoặc đọc nhiều file lớn sẽ vọt thẳng qua trần cứng `500.000` / `272.000` trước khi model bắt đầu sampling.
 2. **Tách biệt cấu hình Máy khách, Isolated Profile và Máy chủ**:
    - Mở Antigravity / VS Code / Codex Desktop ở máy cá nhân qua launcher cô lập $\rightarrow$ đọc `$CODEX_HOME/config.toml` của profile đó (hoặc `~/.codex/config.toml` nếu chạy mặc định).
    - Kết nối **Remote-SSH** từ Antigravity / VS Code vào máy chủ VPS $\rightarrow$ Extension Host chạy trên VPS nên đọc `~/.codex/config.toml` (hoặc `$CODEX_HOME/config.toml`) trên **máy chủ** (độc lập hoàn toàn với máy khách).
@@ -34,7 +34,7 @@ Chọn preset phù hợp (mặc định luôn ưu tiên `universal`):
 
 | Preset | `model_context_window` | `model_auto_compact_token_limit` | `tool_output_token_limit` | `project_doc_max_bytes` | Khi nào dùng |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| `universal` *(mặc định)* | `272000` | `180000` | `10000` | `65536` | An toàn tuyệt đối cho **mọi model Token Codex** (chuyển đổi tự do giữa `gpt-6.2-sol` 500k, `GPT-6.1-terra` 500k và `gpt-6.2-astra` 272k mà không bao giờ tràn). |
+| `universal` *(mặc định)* | `272000` | `180000` | `10000` | `65536` | An toàn tuyệt đối cho **mọi model Token Codex** (chuyển đổi tự do giữa `gpt-6.2-sol` 500k, `GPT-6.1-terra` 500k và `gpt-6.3-astra` 272k mà không bao giờ tràn). |
 | `high-500k` | `400000` | `240000` | `12000` | `65536` | Chỉ dùng khi cố định hoàn toàn trên các model có trần $\ge 500.000$ tokens (`gpt-6.2-sol` / `GPT-6.1-terra`). |
 
 Đặt biến trỏ tới script trong thư mục skill `cau-hinh-alt-codex` (`<skill-dir>/scripts/apply_codex_context_guard.py`) và chạy theo hệ điều hành:

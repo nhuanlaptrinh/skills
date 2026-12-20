@@ -51,7 +51,7 @@ Require inactive state and no host Gateway writer. Copy `/root/.openclaw/state` 
 openclaw update --tag "$TARGET" --channel stable --no-restart --yes --json
 ```
 
-The updater stages a package and may run an isolated loopback canary. Do not mistake that process for a duplicate production Gateway. Wait for its final status before another mutation.
+The updater stages a package and may run an isolated loopback canary. Do not mistake that process for a duplicate production Gateway. Wait for its final status before another mutation. When executing over Remote-SSH or an IDE session where transient reconnects can terminate child processes (`inactive-driver-dead`), wrap the updater or `openclaw update repair` inside a detached `systemd-run --user --unit=openclaw-upgrade-run --collect` unit writing output to a `0600` log under `$BACKUP` so database migration and plugin convergence finish uninterrupted.
 
 ### Proven Updater Swap Failure
 

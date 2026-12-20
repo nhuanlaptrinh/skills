@@ -68,8 +68,10 @@ Validate the offline safety tests:
 
 The threshold is 700 MiB of `memory.swap.current`; stopped containers are
 never started. The authorized current scope is recorded in the script. Before
-each member restart the pipeline checks Supervisor, a no-recent-session
-activity guard, the member's channel status, and host Gateway/9Router health.
+each member restart the pipeline checks Supervisor (recognizing both legacy
+`openclaw-gatewa` and OpenClaw `>= 2026.12.1` `node .../openclaw(.mjs) gateway run`
+processes), a no-recent-session activity guard, the member's channel status,
+and host Gateway/9Router health.
 After restarting, it waits for one Gateway process, probes configured
 Telegram and Zalo accounts twice, and checks the host Gateway PID and local
 9Router health again. A pre-existing unlinked or disconnected Zalo account is

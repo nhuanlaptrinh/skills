@@ -1,0 +1,4 @@
+interface:
+  display_name: "9Router Server Context Guard"
+  short_description: "Prevent and recover context overflow on codex.anhlaptrinh.vn server-side"
+  default_prompt: "Use $9router-server-context-guard to inspect, test, tune, or roll back server-side context overflow protection on the 9Router reliable proxy (127.0.0.1:20129)."

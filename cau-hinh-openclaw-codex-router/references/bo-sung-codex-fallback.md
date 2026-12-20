@@ -1,13 +1,13 @@
 ---
 name: bo-sung-codex-openclaw
-description: Cấu hình primary/fallback Codex cho OpenClaw chỉ với gpt-6.2-sol, GPT-6.1-terra, gpt-6.2-astra; giữ provider hiện có. Chỉ bổ sung OpenAI OAuth làm fallback khi provider đó thực sự công bố model được phép, không tự dùng model ngoài danh sách.
+description: Cấu hình primary/fallback Codex cho OpenClaw chỉ với gpt-6.2-sol, GPT-6.1-terra, gpt-6.3-astra; giữ provider hiện có. Chỉ bổ sung OpenAI OAuth làm fallback khi provider đó thực sự công bố model được phép, không tự dùng model ngoài danh sách.
 ---
 
 # Bổ sung Codex/OpenAI fallback cho OpenClaw
 
 ## Chính sách model — 2026-10-29
 
-- Với Token Codex, dùng đúng ba ID API hội thoại/suy luận: `gpt-6.2-sol`, `GPT-6.1-terra`, `gpt-6.2-astra`. Mặc định khi cài mới hoặc không chỉ định model là `gpt-6.2-sol`.
+- Với Token Codex, dùng đúng ba ID API hội thoại/suy luận: `gpt-6.2-sol`, `GPT-6.1-terra`, `gpt-6.3-astra`. Mặc định khi cài mới hoặc không chỉ định model là `gpt-6.2-sol`.
 - Primary, fallback và lựa chọn trong wizard chỉ lấy từ danh sách này; không tự dùng alias/model cũ hoặc bật DeepSeek dù môi trường có key. Giữ provider hiện có và ghép `<provider>/<model-id>` đúng case.
 - Trước khi apply, xác minh model đích trong `/v1/models` của provider thực tế; nếu không có thì dừng, không tự đổi tên hay chọn model ngoài danh sách. Chỉ cấu hình hiểu ảnh khi đã kiểm tra backend hỗ trợ.
 - Đây là chính sách chọn model, không phải quyền tự đổi runtime đang chạy. Không đổi model STT/TTS/tạo ảnh thành model chat; các tính năng media chuyên dụng giữ workflow và kiểm tra riêng.
@@ -45,12 +45,12 @@ Ví dụ dưới đây chỉ dùng khi provider thực tế là `9r` và đã c�
     "defaults": {
       "model": {
         "primary": "9r/gpt-6.2-sol",
-        "fallbacks": ["9r/GPT-6.1-terra", "9r/gpt-6.2-astra"]
+        "fallbacks": ["9r/GPT-6.1-terra", "9r/gpt-6.3-astra"]
       },
       "models": {
         "9r/gpt-6.2-sol": {},
         "9r/GPT-6.1-terra": {},
-        "9r/gpt-6.2-astra": {}
+        "9r/gpt-6.3-astra": {}
       }
     }
   }

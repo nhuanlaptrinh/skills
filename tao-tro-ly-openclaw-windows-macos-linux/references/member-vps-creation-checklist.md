@@ -35,7 +35,7 @@
 
 ## Token Codex trước VPS
 - [ ] Đọc mục **Chuẩn bị Token Codex trước member VPS** trong skill chính
-- [ ] `/models` trả HTTP `200` và có đủ `gpt-6.2-sol`, `GPT-6.1-terra`, `gpt-6.2-astra`
+- [ ] `/models` trả HTTP `200` và có đủ `gpt-6.2-sol`, `GPT-6.1-terra`, `gpt-6.3-astra`
 - [ ] Nếu tạo tài khoản mới: provisioning backend đã được xác minh và dry-run thực sự tồn tại
 - [ ] Nếu sinh key mới: thư mục `/root/Data/private_accounts/token_codex/` quyền `700`, file output quyền `600`
 - [ ] Không in full API key vào chat hoặc log chung

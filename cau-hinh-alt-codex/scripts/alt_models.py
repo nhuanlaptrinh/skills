@@ -5,7 +5,7 @@ import re
 import sys
 from urllib.parse import urlsplit
 
-ACCEPTED = ("gpt-6.2-sol", "GPT-6.1-terra", "gpt-6.2-astra")
+ACCEPTED = ("gpt-6.2-sol", "GPT-6.1-terra", "gpt-6.3-astra")
 
 
 def is_token_codex(base_url):

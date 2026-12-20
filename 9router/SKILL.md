@@ -20,7 +20,7 @@ Verify: `curl $NINEROUTER_URL/api/health` → `{"ok":true}`
 
 ## Discover models
 
-For the local Token Codex service at `https://codex.anhlaptrinh.vn/v1`, the current chat-model choices are `gpt-6.2-sol` (default), `GPT-6.1-terra`, and `gpt-6.2-astra`. Keep these exact case-sensitive IDs in new instructions and configurations, and verify the selected model through `/v1/models`. This list applies to Token Codex; other providers and media capabilities use their own discovered catalogs. Updating this skill does not change existing runtime configuration. The website uses the exact API IDs for display names and copyable examples alike. Label `gpt-6.2-sol` as the default for new installations.
+For the local Token Codex service at `https://codex.anhlaptrinh.vn/v1`, the current chat-model choices are `gpt-6.2-sol` (default), `GPT-6.1-terra`, and `gpt-6.3-astra`. Keep these exact case-sensitive IDs in new instructions and configurations, and verify the selected model through `/v1/models`. This list applies to Token Codex; other providers and media capabilities use their own discovered catalogs. Updating this skill does not change existing runtime configuration. The website uses the exact API IDs for display names and copyable examples alike. Label `gpt-6.2-sol` as the default for new installations.
 
 ```bash
 curl $NINEROUTER_URL/v1/models                  # chat/LLM (default)
@@ -65,3 +65,9 @@ Read the matching local reference inside `/root/.agents/skills/9router/reference
 ## GPT-6.2 pricing on this VPS (2026-11-18)
 
 Native Standard overrides: codex/openai GPT-6.2 Astra and Sol plus openai/text-embedding-3-small. Source: https://developers.openai.com/api/docs/pricing. See /root/_Backups/9router_pricing_20261118T095104Z/README.md for 0.5.119's non-duplicating reasoning override. Native long-context correction installed on disk in /usr/lib/node_modules/9router/app/.next-cli-build/server/chunks/9100.js after checking the vendor hash and isolated raw/daily writes. It takes effect on the next normal process start; no restart is required or scheduled for the billing portals. A package upgrade may replace this file: verify against the new version rather than reapplying an old bundle. Historical native raw/daily costs were left unchanged. The ALT and partner portals already account for successful zero-cost rows and short-priced calls above 272,000 input tokens; do not bill customers twice. For dry-run/verification, maintenance and rollback evidence see /root/_Backups/9router62_billing_20261118T095846Z/README.md. No Fast/Ultrafast or 12h write surcharges without actual usage evidence.
+
+## Upgrade to 0.6.3 & Preserved Custom Patches (2026-12-16)
+
+- Global package upgraded from `0.6.1` to `0.6.3` (`npm i -g 9router@latest --prefer-online`, backup at `/root/_Backups/20261216T170100Z_9router_upgrade_0.6.1_to_0.6.3/`).
+- Codex client version `0.177.1` (previously patched in `0.6.1`) is included natively in `0.6.3`.
+- Custom Codex `gpt-image-2` billing hook (`/*gpt-image-cost-0.053*/`, setting `a.cost = 0.053` on successful `codex` `gpt-image-2` `/v1/images/generations` records) was ported cleanly onto `0.6.3`'s `/usr/lib/node_modules/9router/app/.next-cli-build/server/chunks/9100.js` (`node --check` verified; clean original saved at `9100.js.0.6.3.orig` in the backup directory). Always verify and re-apply this hook after any future `npm i -g 9router` upgrade.

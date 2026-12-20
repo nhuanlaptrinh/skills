@@ -17,7 +17,7 @@ usage() {
   cat <<EOF
 Usage: set_alt_model.sh --model MODEL [options]
 
-Token Codex: gpt-6.2-sol, GPT-6.1-terra, gpt-6.2-astra. Other providers use their own IDs.
+Token Codex: gpt-6.2-sol, GPT-6.1-terra, gpt-6.3-astra. Other providers use their own IDs.
 
 Options:
   --all-agents              Update agent overrides matching the previous default
@@ -47,7 +47,7 @@ normalize_model() {
   case "$normalized" in
     gpt-6.2-sol) printf '%s' 'gpt-6.2-sol' ;;
     gpt-6.1-terra) printf '%s' 'GPT-6.1-terra' ;;
-    gpt-6.2-astra) printf '%s' 'gpt-6.2-astra' ;;
+    gpt-6.3-astra) printf '%s' 'gpt-6.3-astra' ;;
     *) [[ "$requested" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && printf '%s' "$requested" || return 1 ;;
   esac
 }

@@ -9,7 +9,7 @@ description: Operate, verify, repair, deploy, or extend the independent Django p
 
 - Project: `/root/Apps/partner_token_billing`
 - Domain: `https://doitac.anhlaptrinh.vn`
-- Base URL: `https://doitac.anhlaptrinh.vn/v1`
+- Base URL: `https://doitac.anhlaptrinh.vn/v1` (Nginx `location = /v1` and `location /v1/` route through Reliable Chat Proxy `http://127.0.0.1:20129` -> 9Router `127.0.0.1:20128`; `/api/health` remains on `127.0.0.1:20128`)
 - Service: `doitac-token-billing.service`
 - Credit guard: `doitac-credit-guard.timer`
 - Local port: `127.0.0.1:8871`
@@ -36,6 +36,7 @@ This app is independent from `/root/Apps/9router_usage_dashboard`. Do not edit, 
 - A custom Base URL is shown only after its domain status is changed to `active`; pending domains continue using the shared Base URL.
 - Usage is calculated from 9Router `usageHistory` joined to `apiKeys`, filtered by assigned external API UUIDs.
 - For provider `codex`, `gpt-6.1-sol` uses a read-time OpenAI API-equivalent fallback when 9Router reports `cost=0`: `$2.00/M` input, `$0.10/M` cached input, `$2.50/M` cache writes, and `$10.00/M` output. Prompts above 272K tokens apply 2x input/cache and 1.5x output. The fallback reads `usageHistory.tokens`, preserves nonzero router costs, and keeps the source SQLite read-only for reports, partner balances, estimated profit, and credit enforcement.
+- For Grok providers configured in `GROK_PROVIDERS` (default `grok-cli,xai`), partner-facing usage cost uses `GROK_CUSTOMER_COST_MULTIPLIER` (production `10`) across all historical and new requests when `GROK_CUSTOMER_COST_EFFECTIVE_AT` is blank (or from that UTC timestamp if set), excluding `grok-cli` from `CODEX_EQUIVALENT_PROVIDERS` (`×2`) while keeping `/root/.9router/db/data.sqlite` read-only.
 - Full API keys display once and must never be stored in documentation or logs.
 - New payment invoice codes use prefix `DTA`, separate from Token Codex `CDX` invoices.
 - Promotions from the Token Codex project are disabled in this app.
@@ -166,3 +167,7 @@ The native router has Standard price overrides for codex/openai GPT-6.2 Astra an
 Billing implementation: dashboard/openai_metering.py in each of the two projects, called by the existing per-request cost readers. Input is the existing read-only usage table; output goes to existing customer reports, credit enforcement and (in the main dashboard) its derived daily summary. No charge is posted to an external payment API or Sheet. Re-reading the same request does not add another fee. Validate from the corresponding app directory with .venv/bin/python manage.py check and .venv/bin/python manage.py test using isolated test settings. The main dashboard summary version was bumped; after validated changes, restart only altcp-usage-summary.service and HUP the affected Gunicorn masters. Check ready health and compare the published daily groups against the raw request calculation at the same high-water ID. Never restart 9Router to refresh a billing report. Do not add this correction to purchase limits, closed costs or archive rows. A later native history correction must be reconciled against these effective per-request amounts first.
 
 Evidence and file-level rollback instructions: /root/_Backups/9router62_billing_20261118T095846Z/README.md.
+
+## 2026-12-16 (UTC) — Grok ×10 all-time customer billing
+
+`partner_token_billing` charges `×10` of 9Router raw cost for `GROK_PROVIDERS=("grok-cli", "xai")` across all historical and new usage (`GROK_CUSTOMER_COST_MULTIPLIER=10`, `GROK_CUSTOMER_COST_EFFECTIVE_AT=""`), removing `grok-cli` from `CODEX_EQUIVALENT_PROVIDERS`. Because `weekly_prune_usage_history.sh` preserves 100% of partner API rows in `/root/.9router/db/data.sqlite`, read-time evaluation automatically covers all historical partner Grok usage without any database archive mutation. 115/115 unit tests pass. Pre-change SQLite, `.env`, and source backups: `/root/_Backups/20261216T171600Z_grok_x10_all_time/`.

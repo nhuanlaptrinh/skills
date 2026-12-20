@@ -50,7 +50,7 @@ Hệ thống tự động chuyển đổi yêu cầu ngôn ngữ tự nhiên c�
 
 ## 💻 Cách gọi sinh mã nguồn qua Token Codex LLM
 
-Khi chọn model cho cấu hình Token Codex mới, dùng `gpt-6.2-sol` (mặc định), `GPT-6.1-terra` hoặc `gpt-6.2-astra`. Ví dụ bên dưới dùng model đã cấu hình của HostingManager.
+Khi chọn model cho cấu hình Token Codex mới, dùng `gpt-6.2-sol` (mặc định), `GPT-6.1-terra` hoặc `gpt-6.3-astra`. Ví dụ bên dưới dùng model đã cấu hình của HostingManager.
 
 ```python
 from hosting_manager import HostingManager

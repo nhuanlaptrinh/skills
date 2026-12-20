@@ -36,7 +36,7 @@ Authenticate customer login emails case-insensitively through `dashboard.auth_ba
 ## Customer API Base URL
 
 - The customer-facing OpenAI-compatible Base URL is `https://tonia.hocvienai.org/v1`.
-- Nginx locations `= /v1` and `/v1/` in `/etc/nginx/sites-available/tonia.hocvienai.org` proxy directly to `http://127.0.0.1:20128`; all other paths continue to the storefront Gunicorn service on `127.0.0.1:8872`.
+- Nginx locations `= /v1` and `/v1/` in `/etc/nginx/sites-available/tonia.hocvienai.org` proxy through the local 9Router Reliable Chat Proxy at `http://127.0.0.1:20129` (which fronts `127.0.0.1:20128` with retry, sibling/combo fallback, context guard, and image burst pacing); all other paths continue to the storefront Gunicorn service on `127.0.0.1:8872`.
 - Preserve the authorization header, real client IP, forwarded host/protocol/port, WebSocket upgrade, 50 MB body limit, 3600-second streaming timeouts, disabled buffering, and disabled redirects. Do not proxy the storefront root to 9Router.
 - Keep `https://codex.anhlaptrinh.vn/v1` working as an upstream-compatible legacy domain, but show the Tonia Base URL in the storefront landing page, integration guide, examples, tests, and README.
 - For an explicitly requested production acceptance test, verify an invalid key returns `401`, a valid parent key can list the required models, and one tightly limited chat completion succeeds. Never print the key, prompt, or response; do not include a paid inference in routine dry-run checks.

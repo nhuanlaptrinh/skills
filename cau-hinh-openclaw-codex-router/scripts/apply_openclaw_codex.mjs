@@ -130,7 +130,7 @@ const baseUrl = normalizeBaseUrl(options["base-url"] ?? "https://codex.anhlaptri
 let modelId = String(options.model ?? "gpt-6.2-sol");
 const endpoint = URL.canParse(baseUrl) ? new URL(baseUrl) : null;
 if (endpoint?.origin === "https://codex.anhlaptrinh.vn" && endpoint.pathname === "/v1" && !endpoint.search && !endpoint.hash) {
-  const accepted = ["gpt-6.2-sol", "GPT-6.1-terra", "gpt-6.2-astra"];
+  const accepted = ["gpt-6.2-sol", "GPT-6.1-terra", "gpt-6.3-astra"];
   const alias = modelId.trim().toLowerCase().replace(/[\s_-]+/g, "-");
   modelId = accepted.find((id) => id.toLowerCase() === alias);
   if (!modelId) fail("Token Codex supports: " + accepted.join(", "));

@@ -22,7 +22,7 @@ description: Operate, verify, repair, deploy, or extend the CDX reseller custome
 
 ## Architecture
 
-`cdx.anhlaptrinh.vn` hosts the customer website and proxies `/v1/*` to `https://doitac.anhlaptrinh.vn/v1/*`. Customers receive Base URL `https://cdx.anhlaptrinh.vn/v1` and unique child API keys.
+`cdx.anhlaptrinh.vn` hosts the customer website and proxies `= /v1` and `/v1/*` to `https://doitac.anhlaptrinh.vn/v1/*` (which routes through the local 9Router Reliable Chat Proxy `127.0.0.1:20129` in front of `127.0.0.1:20128`). Customers receive Base URL `https://cdx.anhlaptrinh.vn/v1` and unique child API keys.
 
 The app never gives the parent reseller API key or HMAC secret to customers. It stores both only in `.env` mode `600` and uses them server-side to call the partner HTTPS API. Every request includes timestamp, one-time nonce, and HMAC SHA-256 signature. The partner validates the parent key, enforces credit and key-count limits, manages child keys, and returns only the child-key usage owned by this reseller.
 

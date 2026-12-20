@@ -1,6 +1,6 @@
 ---
 name: cau-hinh-openclaw-codex-router
-description: "Cấu hình API tương thích Token Codex (codex.anhlaptrinh.vn/v1) hoặc bổ sung primary/fallback model cho OpenClaw (gpt-6.2-sol mặc định, GPT-6.1-terra, gpt-6.2-astra) mà không làm lộ API key."
+description: "Cấu hình API tương thích Token Codex (codex.anhlaptrinh.vn/v1) hoặc bổ sung primary/fallback model cho OpenClaw (gpt-6.2-sol mặc định, GPT-6.1-terra, gpt-6.3-astra) mà không làm lộ API key."
 ---
 
 # OpenClaw Codex Router
@@ -13,7 +13,7 @@ Use this skill when a user wants to reuse the custom Codex API configuration on 
 - Base URL: `https://codex.anhlaptrinh.vn/v1`
 - Fallback Base URL (Cloudflare-proxied, use when a client ISP cannot connect directly to `187.127.177.163:443`): `https://api-codex.anhlaptrinh.vn/v1`
 - API mode: `openai-completions`
-- Token Codex API IDs: `gpt-6.2-sol` (default), `GPT-6.1-terra`, `gpt-6.2-astra`
+- Token Codex API IDs: `gpt-6.2-sol` (default), `GPT-6.1-terra`, `gpt-6.3-astra`
 - Default reference: `codex-router/gpt-6.2-sol`
 
 Do not name this provider `codex`: OpenClaw may route that reserved name through its Codex plugin and ignore the custom base URL. Keep the provider name `codex-router` unless the target installation has a documented non-conflicting provider name.
@@ -78,6 +78,6 @@ The key is read from `CODEX_API_KEY` by default. Use `--api-key-env OPENAI_API_K
 
 ## Bổ sung Primary / Fallback Codex trên runtime đang chạy
 
-- Chỉ dùng ba model ID được phép: `gpt-6.2-sol` (mặc định), `GPT-6.1-terra`, `gpt-6.2-astra`; xác minh qua `/v1/models` trước khi ghi.
+- Chỉ dùng ba model ID được phép: `gpt-6.2-sol` (mặc định), `GPT-6.1-terra`, `gpt-6.3-astra`; xác minh qua `/v1/models` trước khi ghi.
 - Chỉ thêm OpenAI OAuth làm fallback khi provider thực sự công bố đúng ID được phép; không tự bật DeepSeek hoặc model ngoài danh sách.
 - Script kiểm tra fallback: `scripts/test_openclaw_codex_fallback.sh` và hướng dẫn chi tiết tại `references/bo-sung-codex-fallback.md`.

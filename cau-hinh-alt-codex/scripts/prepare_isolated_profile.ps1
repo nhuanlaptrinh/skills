@@ -38,7 +38,7 @@ if (-not [Uri]::TryCreate($BaseUrl, [UriKind]::Absolute, [ref]$baseUri) -or $bas
 }
 
 if ($baseUri.Scheme -eq 'https' -and $baseUri.Host -in @('codex.anhlaptrinh.vn', 'api-codex.anhlaptrinh.vn') -and $baseUri.IsDefaultPort -and $baseUri.AbsolutePath.TrimEnd('/') -ceq '/v1' -and !$baseUri.Query -and !$baseUri.Fragment) {
-    $accepted = @('gpt-6.2-sol', 'GPT-6.1-terra', 'gpt-6.2-astra')
+    $accepted = @('gpt-6.2-sol', 'GPT-6.1-terra', 'gpt-6.3-astra')
     if (!$PSBoundParameters.ContainsKey('Model')) {
         $Model = $accepted[0]
     } else {

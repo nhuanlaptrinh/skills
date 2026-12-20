@@ -46,7 +46,7 @@ COMMON_ANCHORS = [
     ("send", "send: node:crypto randomUUID import", r'import \{ randomUUID \} from "node:crypto";\n'),
     ("send", "send: ZALO_TEXT_LIMIT constant", r"const ZALO_TEXT_LIMIT = 2e3;"),
     ("send", "send: onDeliveryResult/transportOptions destructure", r"[ \t]*const \{ onDeliveryResult, \.\.\.transportOptions \} = options;\n"),
-    ("monitor", "monitor: normalizedTo", r"[ \t]*const normalizedTo = isGroup \? `zalouser:group:\$\{chatId\}` : `zalouser:\$\{chatId\}`;\n"),
+    ("monitor", "monitor: normalizedTo", r'[ \t]*const normalizedTo = (?:isGroup \? `zalouser:group:\$\{chatId\}` : `zalouser:\$\{chatId\}`|formatZalouserTarget\(isGroup \? "group" : "direct", chatId\));\n'),
 ]
 # legacy profile: 2026.9.9 - 2026.10.x. sendZaloTextMessage returns {ok,errorCode,errorKind,receipt}.
 LEGACY_ANCHORS = [
@@ -242,7 +242,7 @@ function preparePlainZalouserText(input) {
     patched["send"] = replace_once(patched["send"], "const ZALO_TEXT_LIMIT = 2e3;", helper)
     patched["send"] = regex_insert_after(patched["send"], r"[ \t]*const \{ onDeliveryResult, \.\.\.transportOptions \} = options;\n", MODERN_DISPATCH)
     patched["monitor"] = imports["monitor"] + patched["monitor"]
-    patched["monitor"] = regex_insert_after(patched["monitor"], r"[ \t]*const normalizedTo = isGroup \? `zalouser:group:\$\{chatId\}` : `zalouser:\$\{chatId\}`;\n", "\tconst textDeliveryContext = getTextDeliveryContext(chatId, { profile: account.profile, isGroup });\n")
+    patched["monitor"] = regex_insert_after(patched["monitor"], r'[ \t]*const normalizedTo = (?:isGroup \? `zalouser:group:\$\{chatId\}` : `zalouser:\$\{chatId\}`|formatZalouserTarget\(isGroup \? "group" : "direct", chatId\));\n', "\tconst textDeliveryContext = getTextDeliveryContext(chatId, { profile: account.profile, isGroup });\n")
     patched["monitor"] = re.sub(r"([ \t]*)bodyForAgent,\n", lambda m: m.group(1) + "bodyForAgent: textDeliveryContext ? `${bodyForAgent}\\n\\n${textDeliveryContext}` : bodyForAgent,\n", patched["monitor"], count=1)
     patched["low"] = imports["low"] + patched["low"]
 
@@ -305,7 +305,7 @@ function preparePlainZalouserText(input) {
     patched["send"] = regex_insert_after(patched["send"], r"[ \t]*const \{ onDeliveryResult, \.\.\.transportOptions \} = options;\n", dispatch)
     patched["monitor"] = imports["monitor"] + patched["monitor"]
     anchor = '\tconst normalizedTo = isGroup ? `zalouser:group:${chatId}` : `zalouser:${chatId}`;\n'
-    patched["monitor"] = regex_insert_after(patched["monitor"], r"[ \t]*const normalizedTo = isGroup \? `zalouser:group:\$\{chatId\}` : `zalouser:\$\{chatId\}`;\n", "\tconst textDeliveryContext = getTextDeliveryContext(chatId, { profile: account.profile, isGroup });\n")
+    patched["monitor"] = regex_insert_after(patched["monitor"], r'[ \t]*const normalizedTo = (?:isGroup \? `zalouser:group:\$\{chatId\}` : `zalouser:\$\{chatId\}`|formatZalouserTarget\(isGroup \? "group" : "direct", chatId\));\n', "\tconst textDeliveryContext = getTextDeliveryContext(chatId, { profile: account.profile, isGroup });\n")
     patched["monitor"] = re.sub(r"bodyForAgent: rawBody,", lambda m: "bodyForAgent: textDeliveryContext ? `${rawBody}\\n\\n${textDeliveryContext}` : rawBody,", patched["monitor"], count=1)
     patched["low"] = replace_once(patched["low"], 'import { randomUUID } from "node:crypto";\n', 'import { randomUUID } from "node:crypto";\n' + imports["low"])
     low_pattern = r"([ \t]*)error: formatErrorMessage\(error\),\n([ \t]*)receipt: createZalouserSendReceipt\(\{\n([ \t]*)messageId: textMessageId,"
@@ -376,7 +376,7 @@ def locate_bundle_files(setup):
     monitor_files = []
     for path in sorted(setup.glob("monitor-*.mjs")):
         text = path.read_text()
-        if "zalouser:group:" in text and re.search(r'import \{ n as sendMessageZalouser \} from "\./send-[^/]+\.mjs";', text):
+        if ("zalouser:group:" in text or "formatZalouserTarget(" in text) and re.search(r'import \{ n as sendMessageZalouser \} from "\./send-[^/]+\.mjs";', text):
             monitor_files.append(path)
     if len(monitor_files) != 1:
         raise ValueError("Native Zalo monitor is ambiguous or not found")

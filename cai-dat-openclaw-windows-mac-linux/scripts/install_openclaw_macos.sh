@@ -14,8 +14,8 @@ TOKEN_CODEX_MODEL_ID="${TOKEN_CODEX_MODEL_ID:-gpt-6.2-sol}"
 TOKEN_CODEX_PROVIDER_ID="token-codex"
 
 case "$TOKEN_CODEX_MODEL_ID" in
-  gpt-6.2-sol|GPT-6.1-terra|gpt-6.2-astra) ;;
-  *) echo "Unsupported model. Choose gpt-6.2-sol, GPT-6.1-terra, or gpt-6.2-astra." >&2; exit 2 ;;
+  gpt-6.2-sol|GPT-6.1-terra|gpt-6.3-astra) ;;
+  *) echo "Unsupported model. Choose gpt-6.2-sol, GPT-6.1-terra, or gpt-6.3-astra." >&2; exit 2 ;;
 esac
 
 step() {
@@ -238,7 +238,7 @@ const baseUrl = process.env.TOKEN_CODEX_BASE_URL_RUNTIME;
 const modelId = process.env.TOKEN_CODEX_MODEL_ID_RUNTIME;
 const providerId = process.env.TOKEN_CODEX_PROVIDER_ID_RUNTIME;
 const primaryModel = `${providerId}/${modelId}`;
-const modelIds = ['gpt-6.2-sol', 'GPT-6.1-terra', 'gpt-6.2-astra'];
+const modelIds = ['gpt-6.2-sol', 'GPT-6.1-terra', 'gpt-6.3-astra'];
 if (!modelIds.includes(modelId)) throw new Error('Unsupported Token Codex model');
 const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
 
