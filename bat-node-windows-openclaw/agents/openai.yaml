@@ -1,0 +1,6 @@
+interface:
+  display_name: "Windows OpenClaw node auto-reconnect"
+  short_description: "Connect a Windows machine as a full node at logon"
+  default_prompt: "Use $bat-node-windows-openclaw to connect this Windows machine to the Gateway with full node permissions and hidden logon startup."
+policy:
+  allow_implicit_invocation: true
