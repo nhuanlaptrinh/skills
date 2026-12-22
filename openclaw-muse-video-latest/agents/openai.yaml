@@ -1,0 +1,4 @@
+interface:
+  display_name: "Muse Video AI mới nhất"
+  short_description: "Cài Muse Video AI mới nhất vào OpenClaw"
+  default_prompt: "Dùng $openclaw-muse-video-latest để cài hoặc cập nhật Muse Video AI mới nhất từ installer_emtroly vào OpenClaw hiện có."
