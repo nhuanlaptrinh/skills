@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch the latest Muse Video AI module from installer_emtroly and install it into an existing OpenClaw."""
+"""Fetch the latest Muse Video AI module and install its Telegram integration into an existing OpenClaw."""
 
 from __future__ import annotations
 
@@ -109,7 +109,7 @@ def build_installer_args(args: argparse.Namespace) -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Cài Muse Video AI mới nhất từ installer_emtroly vào OpenClaw hiện có."
+        description="Cài Muse Video AI mới nhất cho Telegram vào OpenClaw hiện có."
     )
     parser.add_argument("--openclaw-config", default="", help="Đường dẫn openclaw.json hoặc thư mục state chứa file đó.")
     parser.add_argument("--telegram-mode", default="")
@@ -168,6 +168,6 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except Exception as exc:
-        print(f"Muse Video AI lỗi: {exc}", file=sys.stderr)
+        print(f"Muse Video AI Telegram lỗi: {exc}", file=sys.stderr)
         raise SystemExit(1)
 
