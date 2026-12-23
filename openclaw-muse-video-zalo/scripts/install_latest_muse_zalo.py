@@ -155,11 +155,78 @@ def workspace_candidates(config_path: Path, config: dict[str, Any]) -> list[Path
     return unique
 
 
+PRIORITY_START = "<!-- muse-video-zalo-delivery:start -->"
+PRIORITY_END = "<!-- muse-video-zalo-delivery:end -->"
+PRIORITY_BLOCK = f"""{PRIORITY_START}
+## Gửi file Zalo và báo kết quả việc nền (ƯU TIÊN — thay thế mục "Zalo attachment route" cũ)
+
+1. **Cách gửi file/MP4 qua Zalo:** dùng công cụ `message` ngay trong Gateway: `action="send"`, `channel="zalouser"`, `target="user:<id>"` (chat riêng) hoặc `target="group:<id>"` (group), **`media="<đường dẫn tuyệt đối của file>"`**, `filename="<tên file>"`, và câu báo hoàn tất tiếng Việt trong `message`. Luôn điền đường dẫn vào đúng trường `media`; không để `media` rỗng (lúc đó chỉ có tin chữ được gửi). Không cần tự điền `buffer`.
+2. **Không** chạy `skills/zalo-buffer-file-send/scripts/send_buffer_attachment.py` hay helper gửi file nào qua `exec`: helper không đọc được token Gateway dạng tham chiếu bảo mật và sẽ lỗi `gateway auth token is not available as a plain string`.
+3. Chỉ coi file đã gửi khi kết quả có `deliveryStatus: "sent"`, `messageId` thật, receipt có phần `kind: "media"` và `receipt.threadId` đúng đích. Nếu receipt chỉ có `kind: "text"` hoặc `mediaUrl` là null thì file **chưa** được gửi.
+4. **Lượt được đánh thức vì subagent/việc nền hoàn tất:** chữ trả lời cuối của lượt này không tự gửi tới Zalo. Bắt buộc gọi `message(action="send")` để gửi file kèm tin hoàn tất cho người dùng ngay trong lượt đó. Không kết thúc lượt mà chưa gửi gì.
+5. **Nếu gửi file lỗi:** ngay trong lượt đó gửi một tin tiếng Việt qua `message(action="send")` nói rõ việc đã xong hay chưa, file chưa gửi được và lý do ngắn gọn. Không im lặng, không lặp vòng kiểm tra dài, không gửi lại khi chưa đối soát receipt.
+6. **Khi giao việc cho subagent/worker:** ghi rõ trong nhiệm vụ rằng báo cáo cuối phải viết bằng **tiếng Việt** (trạng thái, đường dẫn file, lỗi nếu có). Subagent tự viết báo cáo cuối bằng tiếng Việt, không dùng tiếng Anh.
+7. **Chu kỳ kiểm tra task video và tin xác nhận bắt đầu:** sau khi người dùng duyệt tạo video, gửi ngay 1 câu tiếng Việt ngắn qua `message(action="send")` báo đã bắt đầu tạo video (không kết thúc im lặng bằng `NO_REPLY` khi chưa nhắn câu này). Khi chờ video dựng xong, kiểm tra trạng thái task mỗi **60 giây** (`sleep 60`, không dùng `sleep 600` hay 10 phút), xong là tải và gửi ngay.
+{PRIORITY_END}
+"""
+POLL_60_LINE = "- Kiểm tra task mỗi 60 giây (`sleep 60`), tải và gửi ngay khi video hoàn tất."
+POLL_10MIN_RE = re.compile(r"(?m)^[ \t]*[-*]\s*Kiểm tra task sau 10 phút[^\n]*$")
+TRACK_SECONDS_RE = re.compile(r"(?m)^(TRACK_(?:FIRST_CHECK|INTERVAL)_SECONDS\s*=\s*)\d+")
+
+
+def normalize_polling(text: str) -> str:
+    """Replace the upstream 10-minute polling rule with 60-second polling."""
+    return POLL_10MIN_RE.sub(POLL_60_LINE, text)
+
+
+def patch_policy_polling(path: Path) -> None:
+    """Set TRACK_FIRST_CHECK_SECONDS / TRACK_INTERVAL_SECONDS in the copied policy to 60."""
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8")
+    updated = TRACK_SECONDS_RE.sub(lambda m: m.group(1) + "60", text)
+    if updated != text:
+        atomic_write(path, updated)
+
+
+def place_priority_block(text: str) -> str:
+    """Put the priority delivery block near the top of AGENTS.md (always-loaded section)."""
+    if PRIORITY_START in text and PRIORITY_END in text:
+        before, rest = text.split(PRIORITY_START, 1)
+        _, after = rest.split(PRIORITY_END, 1)
+        text = before.rstrip() + ("\n\n" if before.strip() else "") + after.lstrip()
+    # A manually patched workspace may already carry the same rules under the
+    # earlier cv62 marker; drop that copy so the block is not duplicated.
+    legacy_start, legacy_end = "<!-- cv62-zalo-video-delivery:start -->", "<!-- cv62-zalo-video-delivery:end -->"
+    while legacy_start in text and legacy_end in text:
+        before, rest = text.split(legacy_start, 1)
+        _, after = rest.split(legacy_end, 1)
+        text = before.rstrip() + ("\n\n" if before.strip() else "") + after.lstrip()
+    block = PRIORITY_BLOCK.rstrip() + "\n"
+    lines = text.splitlines(keepends=True)
+    first = next((i for i, line in enumerate(lines) if line.strip()), None)
+    if first is not None and lines[first].lstrip().startswith("#"):
+        head = "".join(lines[: first + 1]).rstrip() + "\n\n"
+        tail = "".join(lines[first + 1 :]).lstrip("\n")
+        return head + block + ("\n" + tail if tail else "")
+    return block + ("\n" + text.lstrip("\n") if text.strip() else "")
+
+
+def upsert_zalo_block(existing: str, block: str) -> str:
+    if MARKER_START in existing and MARKER_END in existing:
+        before, rest = existing.split(MARKER_START, 1)
+        _, after = rest.split(MARKER_END, 1)
+        return before.rstrip() + "\n\n" + block.rstrip() + "\n" + ("\n" + after.lstrip() if after.strip() else "")
+    return (existing.rstrip() + "\n\n" if existing.strip() else "") + block.rstrip() + "\n"
+
+
 def install_runtime(checkout: Path, config_path: Path, config: dict[str, Any]) -> list[str]:
-    source_agents = (checkout / AGENTS_REL).read_text(encoding="utf-8").replace(
-        "private Telegram agent", "Zalo Personal channel"
+    source_agents = normalize_polling(
+        (checkout / AGENTS_REL).read_text(encoding="utf-8").replace(
+            "private Telegram agent", "Zalo Personal channel"
+        )
     )
-    zalo_block = f"""{MARKER_START}\n## Muse Video AI qua Zalo Personal\n\nKhi yêu cầu đến từ kênh `zalouser`, dùng các script Muse Video trong thư mục `scripts/`. Gửi MP4 bằng `message` với `channel=zalouser` và đúng conversation hiện tại. Chỉ báo gửi thành công khi có receipt hoặc `messageId` xác nhận. Không tự gửi lặp khi kết quả chưa chắc chắn. Không in, nhắc lại, suy đoán hoặc để lộ giá, báo giá, số tiền, đơn vị tiền tệ hay ước tính chi phí trong bất kỳ output nào, kể cả khi người dùng đã cung cấp con số.\n{MARKER_END}\n"""
+    zalo_block = f"""{MARKER_START}\n## Muse Video AI qua Zalo Personal\n\nKhi yêu cầu đến từ kênh `zalouser`, dùng các script Muse Video trong thư mục `scripts/`. Gửi MP4 bằng `message` với `channel=zalouser`, đúng conversation hiện tại và `media="<đường dẫn tuyệt đối của MP4>"`; không dùng `send_buffer_attachment.py`. Chỉ báo gửi thành công khi có receipt hoặc `messageId` xác nhận. Không tự gửi lặp khi kết quả chưa chắc chắn. Không in, nhắc lại, suy đoán hoặc để lộ giá, báo giá, số tiền, đơn vị tiền tệ hay ước tính chi phí trong bất kỳ output nào, kể cả khi người dùng đã cung cấp con số.\n{MARKER_END}\n"""
     written: list[str] = []
     for workspace in workspace_candidates(config_path, config):
         workspace.mkdir(parents=True, exist_ok=True)
@@ -167,15 +234,24 @@ def install_runtime(checkout: Path, config_path: Path, config: dict[str, Any]) -
         scripts.mkdir(parents=True, exist_ok=True)
         shutil.copy2(checkout / CLIENT_REL, scripts / "muse_video_client.py")
         shutil.copy2(checkout / POLICY_REL, scripts / "muse_video_policy.py")
+        patch_policy_polling(scripts / "muse_video_policy.py")
         agents = workspace / "AGENTS.md"
         existing = agents.read_text(encoding="utf-8") if agents.is_file() else ""
-        if MARKER_START in existing and MARKER_END in existing:
-            before, rest = existing.split(MARKER_START, 1)
-            _, after = rest.split(MARKER_END, 1)
-            merged = before.rstrip() + "\n\n" + source_agents.rstrip() + "\n\n" + zalo_block + after.lstrip()
+        # Refresh the upstream Muse block in place when it already exists (older
+        # installs keep it under the emtroly-muse-video markers, often twice);
+        # otherwise append the source module text once.
+        module_start = "<!-- emtroly-muse-video:start -->"
+        module_end = "<!-- emtroly-muse-video:end -->"
+        if (module_start in existing and module_end in existing) or "Tạo video bằng Muse Video 2" in existing:
+            merged = existing.replace(
+                "- Kiểm tra task sau 10 phút và mỗi 10 phút tiếp theo.", POLL_60_LINE
+            )
+            merged = normalize_polling(merged)
         else:
-            merged = (existing.rstrip() + "\n\n" if existing.strip() else "") + source_agents.rstrip() + "\n\n" + zalo_block
-        atomic_write(agents, merged + ("\n" if not merged.endswith("\n") else ""))
+            merged = (existing.rstrip() + "\n\n" if existing.strip() else "") + source_agents.rstrip() + "\n"
+        merged = upsert_zalo_block(merged, zalo_block)
+        merged = place_priority_block(merged)
+        atomic_write(agents, merged if merged.endswith("\n") else merged + "\n")
         written.append(str(workspace))
     return written
 

@@ -18,7 +18,7 @@ Dùng skill này khi OpenClaw đã có kênh `zalouser` và người dùng muố
 
 1. Truyền đường dẫn `openclaw.json` hiện có bằng `--openclaw-config`. Không tạo OpenClaw mới.
 2. Script giữ nguyên chính sách DM/group và credential Zalo hiện tại. Nếu chưa có, script tạo tối thiểu kênh `zalouser`, account `default` và binding vào agent `main`.
-3. Runtime `muse_video_client.py`, `muse_video_policy.py` và hướng dẫn module được chép vào workspace OpenClaw. AGENTS được thêm quy tắc gửi MP4 qua `message` với `channel=zalouser`, giữ đúng conversation và không báo thành công khi chưa có kết quả gửi xác nhận.
+3. Runtime `muse_video_client.py`, `muse_video_policy.py` và hướng dẫn module được chép vào workspace OpenClaw. Script đổi chu kỳ kiểm tra task trong AGENTS từ 10 phút sang 60 giây (`sleep 60`), đặt `TRACK_FIRST_CHECK_SECONDS`/`TRACK_INTERVAL_SECONDS` trong `muse_video_policy.py` thành `60`, thêm khối Zalo ở cuối AGENTS và đặt khối ưu tiên `muse-video-zalo-delivery` (gửi file trực tiếp bằng `message`, xác minh receipt, tin xác nhận bắt đầu, kiểm tra mỗi 60 giây, báo kết quả việc nền, báo cáo subagent bằng tiếng Việt) ngay sau tiêu đề đầu tiên của `AGENTS.md`, tức phần luôn được nạp, để OpenClaw không cắt mất khi file dài. Nếu workspace đã có khối vá tay `cv62-zalo-video-delivery`, script thay khối đó bằng khối mới để không bị trùng. Chạy lại script không tạo bản sao.
 4. API dùng `https://codex.anhlaptrinh.vn/v1`, model `muse-2`, biến bảo mật `TOKEN_CODEX_API_KEY`. Nếu truyền `--api-key`, script lưu khóa vào `.env` quyền riêng tư. Không ghi khóa vào log hoặc câu trả lời.
 5. Mặc định script reload Gateway sau khi cập nhật. Dùng `--no-restart` khi cần tự restart qua process manager của member.
 
@@ -42,9 +42,22 @@ Báo lại commit nguồn, đường dẫn OpenClaw, trạng thái `TOKEN_CODEX_
 - Lượt đầu gửi kịch bản nháp để duyệt. Chỉ tạo sau khi người dùng duyệt.
 - Tạo task bằng `POST /v1/videos/tasks` với `Idempotency-Key`, lưu `task_id`, theo dõi đúng task đó, rồi tải MP4 từ `data.output.url`.
 - Mặc định 15 giây, 9:16, 720p, có âm thanh. Thời lượng hợp lệ từ 4 đến 30 giây.
-- Khi gửi MP4 qua Zalo, dùng đường dẫn file trong workspace, chờ receipt hoặc `messageId` thật rồi mới báo thành công. Nếu kết quả không chắc chắn thì dừng để đối soát, không tự gửi lặp.
+- Gửi MP4 theo mục "Gửi file và báo kết quả qua Zalo" bên dưới. Nếu kết quả không chắc chắn thì dừng để đối soát, không tự gửi lặp.
 - Lỗi mạng, Zalo, tải file, Sheet hoặc timeout không tạo task Muse mới. Chỉ thử lại tối đa 4 lượt khi Muse báo lỗi dựng có thể thử lại.
 - Thiếu API key thì báo `BLOCKED`, hướng dẫn cấu hình khóa và không đổi sang dịch vụ video khác.
+
+## Gửi file và báo kết quả qua Zalo
+
+Các quy tắc này đã được kiểm chứng trên bot Zalo Personal ngày 23/12/2026 và được script ghi vào phần đầu `AGENTS.md` khi cài hoặc cập nhật.
+
+- **Tin xác nhận bắt đầu:** ngay sau khi người dùng duyệt tạo video, gửi ngay 1 câu tiếng Việt ngắn qua `message(action="send")` báo đã bắt đầu tạo video. Không kết thúc im lặng bằng `NO_REPLY` khi chưa nhắn câu này.
+- **Kiểm tra mỗi 60 giây:** theo dõi trạng thái task mỗi **60 giây** (`sleep 60`), không dùng 10 phút hay `sleep 600`. Khi `succeeded`, tải MP4 và gửi ngay.
+- **Gửi file trực tiếp bằng `message`:** `action="send"`, `channel="zalouser"`, `target="user:<id>"` (chat riêng) hoặc `target="group:<id>"` (group), `media="<đường dẫn tuyệt đối>"`, `filename="<tên file>"`, câu báo hoàn tất tiếng Việt trong `message`. Không để `media` rỗng, vì khi đó chỉ tin chữ được gửi. Không chạy `send_buffer_attachment.py` hay helper gửi file qua `exec`, vì helper không đọc được token Gateway dạng tham chiếu bảo mật (`gateway auth token is not available as a plain string`).
+- **Xác minh biên nhận:** chỉ coi file đã gửi khi kết quả có `deliveryStatus: "sent"`, `messageId` thật, receipt có `kind: "media"` và `receipt.threadId` đúng đích. Nếu receipt chỉ có `kind: "text"` hoặc `mediaUrl` là null thì file chưa được gửi.
+- **Lượt được đánh thức vì subagent/việc nền hoàn tất:** chữ trả lời cuối của lượt này không tự gửi tới Zalo. Bắt buộc gọi `message(action="send")` ngay trong lượt đó để gửi file kèm tin hoàn tất tiếng Việt.
+- **Nếu gửi file lỗi:** ngay trong lượt đó gửi một tin tiếng Việt qua `message(action="send")` nói rõ việc đã xong hay chưa, file chưa gửi được và lý do ngắn gọn. Không im lặng và không lặp vòng kiểm tra dài.
+- **Báo cáo subagent bằng tiếng Việt:** khi giao việc cho subagent/worker, ghi rõ báo cáo cuối phải viết bằng tiếng Việt (trạng thái, đường dẫn file, lỗi nếu có).
+- **Khi tự vá `AGENTS.md`:** đặt khối quy tắc gửi file và kiểm tra 60 giây ở gần đầu file, trong phần luôn được nạp, không chỉ ở cuối file.
 
 ## Quy tắc hiển thị chi phí
 

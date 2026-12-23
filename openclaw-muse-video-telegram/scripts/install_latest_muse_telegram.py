@@ -99,6 +99,95 @@ def resolve_openclaw(explicit: str) -> Path:
         "Không tìm thấy OpenClaw hiện có. Truyền --openclaw-config /đường/dẫn/openclaw.json."
     )
 
+PRIORITY_START = "<!-- muse-video-telegram-delivery:start -->"
+PRIORITY_END = "<!-- muse-video-telegram-delivery:end -->"
+PRIORITY_BLOCK = f"""{PRIORITY_START}
+## Gửi video qua Telegram và báo kết quả việc nền (ƯU TIÊN)
+
+1. **Cách gửi file/MP4 qua Telegram:** dùng công cụ `message` ngay trong Gateway: `action="send"`, `channel="telegram"`, đúng account, chat/group và topic/thread của yêu cầu hiện tại (`target`, kèm `threadId` khi là forum topic), **`media="<đường dẫn tuyệt đối của file>"`**, `filename="<tên file>"`, và câu báo hoàn tất tiếng Việt trong `message` (làm caption). Luôn điền đường dẫn vào đúng trường `media`; không để `media` rỗng (lúc đó chỉ có tin chữ được gửi). Không đoán target từ owner mặc định.
+2. Chỉ coi file đã gửi khi kết quả có `messageId` thật (và `deliveryStatus: "sent"` nếu có), biên nhận media (receipt có `kind: "media"` nếu có) và đúng chat cùng topic/thread đích. Nếu kết quả chỉ xác nhận tin chữ, receipt chỉ có `kind: "text"` hoặc `mediaUrl` là null thì file **chưa** được gửi.
+3. **Lượt được đánh thức vì subagent/việc nền hoàn tất:** chữ trả lời cuối của lượt này có thể không tới được người dùng. Bắt buộc gọi `message(action="send")` để gửi file kèm tin hoàn tất tiếng Việt ngay trong lượt đó. Không kết thúc lượt mà chưa gửi gì.
+4. **Nếu tải lên hoặc gửi file lỗi:** ngay trong lượt đó gửi một tin tiếng Việt qua `message(action="send")` nói rõ việc đã xong hay chưa, file chưa gửi được và lý do ngắn gọn. Không im lặng, không lặp vòng kiểm tra dài, không gửi lại khi chưa đối soát receipt.
+5. **Khi giao việc cho subagent/worker:** ghi rõ trong nhiệm vụ rằng báo cáo cuối phải viết bằng **tiếng Việt** (trạng thái, đường dẫn file, lỗi nếu có). Subagent tự viết báo cáo cuối bằng tiếng Việt, không dùng tiếng Anh.
+6. **Chu kỳ kiểm tra task video và tin xác nhận bắt đầu:** sau khi người dùng duyệt tạo video, gửi ngay 1 câu tiếng Việt ngắn qua `message(action="send")` báo đã bắt đầu tạo video (không kết thúc im lặng bằng `NO_REPLY` khi chưa nhắn câu này). Khi chờ video dựng xong, kiểm tra trạng thái task mỗi **60 giây** (`sleep 60`, không dùng `sleep 600` hay 10 phút), xong là tải và gửi ngay.
+{PRIORITY_END}
+"""
+POLL_60_LINE = "- Kiểm tra task mỗi 60 giây (`sleep 60`), tải và gửi ngay khi video hoàn tất."
+POLL_10MIN_RE = re.compile(r"(?m)^[ \t]*[-*]\s*Kiểm tra task sau 10 phút[^\n]*$")
+TRACK_SECONDS_RE = re.compile(r"(?m)^(TRACK_(?:FIRST_CHECK|INTERVAL)_SECONDS\s*=\s*)\d+")
+
+
+def normalize_polling(text: str) -> str:
+    """Replace the upstream 10-minute polling rule with 60-second polling."""
+    return POLL_10MIN_RE.sub(POLL_60_LINE, text)
+
+
+def patch_policy_polling(path: Path) -> None:
+    """Set TRACK_FIRST_CHECK_SECONDS / TRACK_INTERVAL_SECONDS in the installed policy to 60."""
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8")
+    updated = TRACK_SECONDS_RE.sub(lambda m: m.group(1) + "60", text)
+    if updated != text:
+        path.write_text(updated, encoding="utf-8")
+
+
+def place_priority_block(text: str) -> str:
+    """Put the priority delivery block near the top of AGENTS.md (always-loaded section)."""
+    if PRIORITY_START in text and PRIORITY_END in text:
+        before, rest = text.split(PRIORITY_START, 1)
+        _, after = rest.split(PRIORITY_END, 1)
+        text = before.rstrip() + ("\n\n" if before.strip() else "") + after.lstrip()
+    block = PRIORITY_BLOCK.rstrip() + "\n"
+    lines = text.splitlines(keepends=True)
+    first = next((i for i, line in enumerate(lines) if line.strip()), None)
+    if first is not None and lines[first].lstrip().startswith("#"):
+        head = "".join(lines[: first + 1]).rstrip() + "\n\n"
+        tail = "".join(lines[first + 1 :]).lstrip("\n")
+        return head + block + ("\n" + tail if tail else "")
+    return block + ("\n" + text.lstrip("\n") if text.strip() else "")
+
+
+def telegram_workspaces(config_path: Path) -> list[Path]:
+    try:
+        config = json.loads(config_path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        config = {}
+    state_dir = config_path.parent
+    candidates = [state_dir / "workspace-beatapi-video", state_dir / "workspace"]
+    raw_workspace = (((config.get("agents") or {}).get("defaults") or {}).get("workspace") or "")
+    if raw_workspace:
+        workspace = Path(str(raw_workspace)).expanduser()
+        candidates.append(workspace if workspace.is_absolute() else state_dir / workspace)
+    # The private Muse Telegram agent may use its own workspace.
+    for agent in ((config.get("agents") or {}).get("list") or []):
+        raw = agent.get("workspace") if isinstance(agent, dict) else ""
+        if raw and "beatapi" in str(raw):
+            workspace = Path(str(raw)).expanduser()
+            candidates.append(workspace if workspace.is_absolute() else state_dir / workspace)
+    seen: set[Path] = set()
+    result: list[Path] = []
+    for workspace in candidates:
+        workspace = workspace.resolve()
+        if workspace not in seen:
+            seen.add(workspace)
+            result.append(workspace)
+    return result
+
+
+def enforce_delivery_rules(config_path: Path) -> None:
+    """Apply 60-second polling and the priority Telegram delivery block to installed workspaces."""
+    for workspace in telegram_workspaces(config_path):
+        patch_policy_polling(workspace / "scripts" / "muse_video_policy.py")
+        agents = workspace / "AGENTS.md"
+        if not agents.is_file():
+            continue
+        existing = agents.read_text(encoding="utf-8", errors="replace")
+        updated = place_priority_block(normalize_polling(existing))
+        if updated != existing:
+            agents.write_text(updated if updated.endswith("\n") else updated + "\n", encoding="utf-8")
+
+
 def enforce_cost_guard(config_path: Path) -> None:
     """Override source AGENTS text so installed runtime never exposes cost estimates."""
     try:
@@ -205,6 +294,7 @@ def main() -> int:
                 print(detail, file=sys.stderr)
             raise RuntimeError(f"Installer Muse Video AI thoát với mã {completed.returncode}.")
         enforce_cost_guard(Path(config_path))
+        enforce_delivery_rules(Path(config_path))
         print(f"Đã cấu hình Muse Video AI từ commit {commit}.")
         return 0
     finally:

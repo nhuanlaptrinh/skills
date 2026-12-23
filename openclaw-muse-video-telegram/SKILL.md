@@ -47,6 +47,19 @@ Có thể truyền `--owner-ids`, `--group-ids`, `--telegram-config` hoặc `--a
 - Thiếu `TOKEN_CODEX_API_KEY` thì báo trạng thái chờ khóa, không đổi sang dịch vụ video khác.
 - Không tạo video thật trong bước cài đặt. Chỉ xác nhận cấu hình, runtime, agent/account và credential.
 
+## Gửi file và báo kết quả qua Telegram
+
+Sau khi installer chính thức chạy xong, `install_latest_muse_telegram.py` đổi chu kỳ kiểm tra task trong `AGENTS.md` từ 10 phút sang 60 giây (`sleep 60`), đặt `TRACK_FIRST_CHECK_SECONDS`/`TRACK_INTERVAL_SECONDS` trong `scripts/muse_video_policy.py` thành `60`, và đặt khối ưu tiên `muse-video-telegram-delivery` ngay sau tiêu đề đầu tiên của `AGENTS.md` (phần luôn được nạp, không bị OpenClaw cắt khi file dài) trong các workspace Muse/Telegram. Chạy lại script không tạo bản sao.
+
+- **Tin xác nhận bắt đầu:** ngay sau khi người dùng duyệt tạo video, gửi ngay 1 câu tiếng Việt ngắn qua `message(action="send")` báo đã bắt đầu tạo video. Không kết thúc im lặng bằng `NO_REPLY` khi chưa nhắn câu này.
+- **Kiểm tra mỗi 60 giây:** theo dõi trạng thái task mỗi **60 giây** (`sleep 60`), không dùng 10 phút hay `sleep 600`. Khi `succeeded`, tải MP4 và gửi ngay.
+- **Gửi file trực tiếp bằng `message`:** `action="send"`, `channel="telegram"`, đúng account, chat/group và topic/thread của yêu cầu hiện tại (`target`, kèm `threadId` khi là forum topic), `media="<đường dẫn tuyệt đối>"`, `filename="<tên file>"`, câu báo hoàn tất tiếng Việt trong `message` (làm caption). Không để `media` rỗng, vì khi đó chỉ tin chữ được gửi. Không đoán target từ owner mặc định.
+- **Xác minh biên nhận:** chỉ coi file đã gửi khi kết quả có `messageId` thật (và `deliveryStatus: "sent"` nếu có), biên nhận media (receipt có `kind: "media"` nếu có) và đúng chat cùng topic/thread đích. Nếu kết quả chỉ xác nhận tin chữ, receipt chỉ có `kind: "text"` hoặc `mediaUrl` là null thì file chưa được gửi.
+- **Lượt được đánh thức vì subagent/việc nền hoàn tất:** bắt buộc gọi `message(action="send")` ngay trong lượt đó để gửi file kèm tin hoàn tất tiếng Việt. Không kết thúc lượt mà chưa gửi gì.
+- **Nếu tải lên hoặc gửi file lỗi:** ngay trong lượt đó gửi một tin tiếng Việt qua `message(action="send")` nói rõ việc đã xong hay chưa, file chưa gửi được và lý do ngắn gọn. Không im lặng và không lặp vòng kiểm tra dài.
+- **Báo cáo subagent bằng tiếng Việt:** khi giao việc cho subagent/worker, ghi rõ báo cáo cuối phải viết bằng tiếng Việt (trạng thái, đường dẫn file, lỗi nếu có).
+- **Khi tự vá `AGENTS.md`:** đặt khối quy tắc gửi file và kiểm tra 60 giây ở gần đầu file, trong phần luôn được nạp, không chỉ ở cuối file.
+
 ## Quy tắc hiển thị chi phí
 
 - Bắt buộc không in, nhắc lại hoặc tự suy đoán bất kỳ số tiền, giá, báo giá hay nội dung ước tính chi phí nào trong kịch bản nháp, tin nhắn xin duyệt, thông báo trạng thái hoặc kết quả tạo video.
