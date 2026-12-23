@@ -5,7 +5,7 @@ description: Configure a Windows OpenClaw node to reconnect automatically after 
 
 # Windows OpenClaw node with automatic reconnect
 
-Use this skill when Antigravity is running on the Windows computer that should become the node. The outcome is a hidden, retrying SSH tunnel and a hidden OpenClaw node task. Both start when that Windows user logs on and run with the highest privileges available to the user.
+Use this skill when Antigravity is running on the Windows computer that should become the node. The outcome is a hidden, retrying SSH tunnel and the OpenClaw-generated node task. Both start when that Windows user logs on under the same interactive profile that owns the SSH key and device token.
 
 ## Required inputs
 
@@ -15,38 +15,48 @@ Collect these values for the target Gateway. Do not reuse values from another ma
 - Gateway SSH port
 - SSH account
 - OpenClaw Gateway port, normally `18789`
+- Local tunnel port (defaults to the Gateway port; choose another free port if it is already occupied)
+- Gateway bind host as seen from SSH (normally `127.0.0.1`; use `-RemoteGatewayHost` for a non-local bind)
 - Node display name, using the Windows computer name
 - Gateway token, only when the node is not already paired
+- The Windows account that will stay logged on and own the node (normally the interactive user)
 
 Do not put a private key, password, token, or fixed host address into this skill. The private key is created on the Windows machine and stays there. Only its public key is copied to the Gateway SSH account.
 
 ## Important behavior
 
 - The tunnel is local to the Windows machine. The node connects to `127.0.0.1:<gateway-port>`.
-- Both tasks run at user logon because the SSH key and OpenClaw device token belong to that Windows profile.
-- Do not run the node task as `SYSTEM`. That account cannot read the device token in the user profile, so the node stays disconnected.
+- Both tasks run at logon as the same non-SYSTEM Windows account because the SSH key and OpenClaw device token belong to that profile. `SYSTEM` is not a supported node account: it has no interactive user profile and cannot reuse the user's token or desktop.
+- If a management tool invokes the installer as `SYSTEM`, the installer must stop. Sign in as the Windows account that will own the node, or create a dedicated non-SYSTEM service account, sign in once to create its profile, and install there. Do not silently mix a SYSTEM tunnel with a user node.
 - Use hidden `wscript.exe` launchers. The tunnel batch retries 10 seconds after SSH drops.
+- Do not replace the node launcher created by `openclaw node install`. It creates `%USERPROFILE%\.openclaw\node.cmd` and `node.vbs` with the complete `node run` command. A wrapper that only launches `openclaw.ps1` is invalid and will not connect a node.
 - Use `BatchMode=yes` so Task Scheduler never waits for a password.
 - Install the node with `--all-commands` and `--auth-from-env`.
 - OpenClaw may still withhold direct file-write commands such as `file.write`, `file.create`, `dir.fetch`, and `dir.list`. Report that as a platform safety limit, not as an installation failure.
 - A Windows node can advertise `file.fetch` only after its updated command surface is approved. Approval does not make `file.fetch` reliable: the invoke can disconnect or time out. Do not keep retrying it.
 - Do not enable Windows auto-logon unless the user explicitly asks. Auto-logon stores a Windows credential.
 - Approve a new device on the Gateway only after the user authorizes that Windows machine.
+- The installer uses `%LOCALAPPDATA%\OpenClaw` by default, so a standard Windows user does not need to create `C:\OpenClaw` or run PowerShell as administrator.
+- The SSH key is deliberately unencrypted for unattended reconnect; create one key per Windows machine and never copy its private half. If organizational policy requires passphrases, use a separate approved credential/service design instead of putting a password in a task.
+- `ONLOGON` means after the selected user signs in. A user-profile node cannot authenticate before that account has a profile. If the machine must operate before any user logon, that is a separate headless design: pair a separately named SYSTEM/service-account node and accept that it cannot access the user's desktop. This skill does not create that design implicitly.
 
 ## Procedure for Antigravity
 
-1. On the Windows machine, verify `openclaw`, `ssh.exe`, `ssh-keygen.exe`, and `schtasks.exe` exist. The OpenClaw CLI version must match the Gateway version.
-2. Run `scripts/Install-OpenClawWindowsNode.ps1` in the logged-on user session. Supply the Gateway host, SSH port, SSH user, Gateway port, display name, and Gateway token when pairing is required.
+1. On the Windows machine, verify `openclaw`, `ssh.exe`, `ssh-keygen.exe`, `schtasks.exe`, and `wscript.exe` exist. The OpenClaw CLI version must match the Gateway version. Check that the chosen local port is free and that Windows networking is online.
+2. Run `scripts/Install-OpenClawWindowsNode.ps1` in the logged-on user session. Supply the Gateway host, SSH port, SSH user, Gateway port, display name, and Gateway token when pairing is required. Add `-LocalPort` when the default local port is occupied, or `-RemoteGatewayHost` when the Gateway is not listening on remote loopback. Do not run it as `SYSTEM`.
 3. Read only the line between `PUBLIC_KEY_BEGIN` and `PUBLIC_KEY_END`. Install that public key in the Gateway SSH account. Never read or transmit the private key file.
 4. If the script stops because the tunnel is not ready, rerun the same command after the public key is installed. The script reuses the existing key.
 5. On the Gateway, inspect `openclaw devices list` and `openclaw nodes status --json`. Approve only the pending device whose display name matches this Windows machine.
 6. Validate in this order.
-   - `Test-NetConnection 127.0.0.1 -Port <gateway-port>` returns `TcpTestSucceeded : True`.
+   - `Test-NetConnection 127.0.0.1 -Port <local-port>` returns `TcpTestSucceeded : True`.
    - `openclaw node status` reports the node runtime as running.
-   - Both scheduled tasks show the Windows user, highest privileges, and logon trigger.
+   - Both scheduled tasks show the same Windows user and logon trigger. The node task action must point to `%USERPROFILE%\\.openclaw\\node.vbs`/`node.cmd` and its command must contain `node run`.
    - Gateway-side `openclaw nodes status --json` reports `paired: true`, `connected: true`, and `approvalState: approved`.
    - Ask the bot to run `hostname` on the named node. The result must equal the Windows computer name.
 
+### When the machine is controlled as SYSTEM
+
+`SYSTEM` is a service identity, not the Windows user that should own this node. The installer deliberately refuses it. Create/use a dedicated non-SYSTEM Windows account, sign in once, and run the installer in that account's session. If pre-logon operation is mandatory, design a separate headless node with its own service-account/SYSTEM profile, SSH key, device approval, and display name; never mix it with the user's node.
 ## Reusable script
 
 Run this in the Windows user session that should own the node.
@@ -57,16 +67,29 @@ Run this in the Windows user session that should own the node.
   -SshPort 2214 `
   -SshUser '<ssh-user>' `
   -GatewayPort 18789 `
+  -LocalPort 18789 `
   -NodeDisplayName "Windows Node ($env:COMPUTERNAME)" `
   -GatewayToken '<gateway-token-if-needed>'
 ```
 
-The script writes these files under `C:\OpenClaw`.
+The script writes the tunnel files under `%LOCALAPPDATA%\OpenClaw` by default. Pass `-InstallDir` to select another user-writable directory. `openclaw node install` owns the node files under `%USERPROFILE%\\.openclaw`.
 
 - `gateway-tunnel.cmd` contains the retrying SSH forward.
 - `gateway-tunnel.vbs` starts that forward without a visible console.
-- `node-hidden.vbs` starts the OpenClaw node without a visible console.
-- Scheduled tasks are `OpenClaw Gateway Tunnel` and `OpenClaw Node`.
+- `%USERPROFILE%\\.openclaw\\node.cmd` and `node.vbs` start the OpenClaw node without a visible console.
+- Scheduled tasks are `OpenClaw Gateway Tunnel` and the task generated by `openclaw node install`, normally `OpenClaw Node`.
+
+### Reuse on another Windows machine
+
+The installer is idempotent for the SSH key and tunnel task. Run it once, copy only the printed public key to the Gateway, then run the exact same command again. It reuses the key and does not create a second node wrapper. For an existing installation, validate instead of reinstalling:
+
+```powershell
+& .\scripts\Install-OpenClawWindowsNode.ps1 `
+  -GatewayHost '<gateway-public-host>' -SshUser '<ssh-user>' `
+  -NodeDisplayName "Windows Node ($env:COMPUTERNAME)" -LocalPort 18789 -ValidateOnly
+```
+
+`-ValidateOnly` checks the current execution identity, private-key presence, generated `node.cmd`, node task action, and local tunnel port. If the task points to `C:\OpenClaw\node-hidden.vbs` or a bare `openclaw.ps1`, rerun `openclaw node install ... --force` from the logged-on user and validate again. It intentionally refuses to repair a task owned by another account; remove a legacy `SYSTEM` task from an elevated Task Scheduler session only after confirming it is obsolete.
 
 ## Move a file from the Windows node
 
@@ -88,7 +111,7 @@ Accept the send only when `deliveryStatus` is `sent`, the receipt has a non-empt
 
 - `TcpTestSucceeded : False` means the tunnel or public-key authorization failed. Test SSH manually with `-v`, then check the host, port, and installed public key.
 - SSH asks for a password. Confirm the key has no passphrase and the task uses `BatchMode=yes`. Do not save a password in the task.
-- The node is paired but disconnected. Confirm the node task runs as the logged-on user, not `SYSTEM`, and restart it after the tunnel is ready.
+- The node is paired but disconnected. Confirm both tasks run as the same logged-on non-SYSTEM user, then check the SSH public key and approved device. A task owned by `SYSTEM` is not repaired or reused by this skill.
 - A console window appears. The task action must be `wscript.exe`, not `cmd.exe` directly.
 - A laptop on battery does not start. Remove AC-power conditions from both tasks.
 - Inspect an old node with `openclaw nodes status` before removing or pairing another device.
