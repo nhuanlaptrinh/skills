@@ -12,6 +12,7 @@ Dùng skill này khi OpenClaw đã có kênh `zalouser` và người dùng muố
 - Mỗi lần cài hoặc cập nhật phải chạy `scripts/install_latest_muse_zalo.py`.
 - Script clone branch mặc định hiện tại của `https://github.com/workanhlaptrinh123/installer_emtroly` với độ sâu 1, lấy commit mới nhất, kiểm tra `modules/beatapi-video-mcp` và chép runtime Muse từ đúng commit đó.
 - Checkout chỉ là dữ liệu tạm và luôn được dọn sau khi hoàn tất hoặc gặp lỗi.
+- Sau khi chép runtime, script chạy `scripts/muse_reference_image_patch.py` để thêm hỗ trợ ảnh tham chiếu (`--image`) vào `muse_video_client.py`, `muse_video_policy.py` và đặt khối quy tắc ảnh tham chiếu ở đầu `AGENTS.md`. Nhờ vậy bản runtime mới từ `installer_emtroly` không làm mất hỗ trợ ảnh tham chiếu. Chạy lại không tạo bản trùng.
 - Không dùng bản Muse cũ chép sẵn, không chép từ `/tmp/installer_emtroly`, không tạo bot Telegram và không sao chép credential Zalo.
 
 ## Cài vào OpenClaw hiện có
@@ -36,6 +37,14 @@ python3 /root/.agents/skills/openclaw-muse-video-zalo/scripts/install_latest_mus
 ```
 
 Báo lại commit nguồn, đường dẫn OpenClaw, trạng thái `TOKEN_CODEX_API_KEY`, binding Zalo và kết quả reload Gateway. Không QR-login, không pairing tự động và không gửi tin nhắn thật trong bước cài đặt.
+
+## Ảnh tham chiếu (avatar/logo/ảnh mẫu)
+
+- Khi người dùng gửi ảnh avatar, chân dung, logo, thương hiệu hoặc ảnh tham chiếu để đưa vào video, tạo task bằng `python3 scripts/muse_video_client.py create --prompt "..." --image "<đường dẫn tệp ảnh hoặc URL https://>"`. `--image` (alias `--reference-image`) lặp lại được, tối đa 5 ảnh.
+- Tệp ảnh trên máy được client tự tải lên `POST /v1/videos/reference-images` bằng `TOKEN_CODEX_API_KEY` và đổi thành URL https tạm thời trên `codex.anhlaptrinh.vn` (hạn 24 giờ), rồi gửi trong `images`. URL `https://` được gửi thẳng. Kiểm tra riêng bằng `python3 scripts/muse_video_client.py upload-image --file <tệp>`.
+- Khi có `--image`, hoặc yêu cầu nhắc avatar/logo/ảnh tham chiếu, client giữ nguyên `--prompt`; không thay bằng mẫu mặc định "không chữ, logo".
+- Chỉ xác nhận đã dùng ảnh của người dùng khi kết quả `create` có `payload.images` chứa URL ảnh. Nếu lỗi thì báo ngay bằng tiếng Việt, không tạo video không ảnh rồi nói đã dùng ảnh.
+- Ảnh tham chiếu không bảo đảm giống 100%. Khi cần mặt/logo giống hệt ảnh gốc, ghép chính ảnh gốc và logo/chữ thương hiệu vào đoạn kết bằng `ffmpeg`, rồi kiểm tra khung hình cuối trước khi gửi.
 
 ## Luồng tạo video qua Zalo
 

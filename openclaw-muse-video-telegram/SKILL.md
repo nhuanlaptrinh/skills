@@ -12,6 +12,7 @@ Dùng skill này khi OpenClaw đã được cài và người dùng muốn tạo
 - Mỗi lần cài hoặc cập nhật phải chạy `scripts/install_latest_muse_telegram.py`.
 - Script clone branch mặc định hiện tại của `installer_emtroly` với độ sâu 1, ghi nhận commit mới nhất, kiểm tra `modules/beatapi-video-mcp`, rồi gọi installer chính thức từ chính commit đó.
 - Checkout chỉ là dữ liệu tạm. Script luôn dọn checkout sau khi chạy, kể cả khi installer lỗi.
+- Sau khi chép runtime, script chạy `scripts/muse_reference_image_patch.py` để thêm hỗ trợ ảnh tham chiếu (`--image`) vào `muse_video_client.py`, `muse_video_policy.py` và đặt khối quy tắc ảnh tham chiếu ở đầu `AGENTS.md`. Nhờ vậy bản runtime mới từ `installer_emtroly` không làm mất hỗ trợ ảnh tham chiếu. Chạy lại không tạo bản trùng.
 - Không dùng bản Muse chép sẵn trong skill và không dựa vào commit cũ.
 
 ## Cấu hình Telegram
@@ -39,6 +40,14 @@ python3 /root/.agents/skills/openclaw-muse-video-telegram/scripts/install_latest
 ```
 
 Có thể truyền `--owner-ids`, `--group-ids`, `--telegram-config` hoặc `--api-key` khi người dùng yêu cầu. Báo lại commit nguồn, đường dẫn OpenClaw, trạng thái API key và lỗi restart Gateway.
+
+## Ảnh tham chiếu (avatar/logo/ảnh mẫu)
+
+- Khi người dùng gửi ảnh avatar, chân dung, logo, thương hiệu hoặc ảnh tham chiếu để đưa vào video, tạo task bằng `python3 scripts/muse_video_client.py create --prompt "..." --image "<đường dẫn tệp ảnh hoặc URL https://>"`. `--image` (alias `--reference-image`) lặp lại được, tối đa 5 ảnh.
+- Tệp ảnh trên máy được client tự tải lên `POST /v1/videos/reference-images` bằng `TOKEN_CODEX_API_KEY` và đổi thành URL https tạm thời trên `codex.anhlaptrinh.vn` (hạn 24 giờ), rồi gửi trong `images`. URL `https://` được gửi thẳng. Kiểm tra riêng bằng `python3 scripts/muse_video_client.py upload-image --file <tệp>`.
+- Khi có `--image`, hoặc yêu cầu nhắc avatar/logo/ảnh tham chiếu, client giữ nguyên `--prompt`; không thay bằng mẫu mặc định "không chữ, logo".
+- Chỉ xác nhận đã dùng ảnh của người dùng khi kết quả `create` có `payload.images` chứa URL ảnh. Nếu lỗi thì báo ngay bằng tiếng Việt, không tạo video không ảnh rồi nói đã dùng ảnh.
+- Ảnh tham chiếu không bảo đảm giống 100%. Khi cần mặt/logo giống hệt ảnh gốc, ghép chính ảnh gốc và logo/chữ thương hiệu vào đoạn kết bằng `ffmpeg`, rồi kiểm tra khung hình cuối trước khi gửi.
 
 ## Hành vi video
 

@@ -179,6 +179,19 @@ def normalize_polling(text: str) -> str:
     return POLL_10MIN_RE.sub(POLL_60_LINE, text)
 
 
+
+def patch_reference_image_support(workspace: Path) -> None:
+    """Add --image reference-image support (upload + non-overwriting prompt) to the installed runtime."""
+    import sys as _sys
+
+    here = str(Path(__file__).resolve().parent)
+    if here not in _sys.path:
+        _sys.path.insert(0, here)
+    from muse_reference_image_patch import patch_workspace
+
+    patch_workspace(workspace)
+
+
 def patch_policy_polling(path: Path) -> None:
     """Set TRACK_FIRST_CHECK_SECONDS / TRACK_INTERVAL_SECONDS in the copied policy to 60."""
     if not path.is_file():
@@ -252,6 +265,7 @@ def install_runtime(checkout: Path, config_path: Path, config: dict[str, Any]) -
         merged = upsert_zalo_block(merged, zalo_block)
         merged = place_priority_block(merged)
         atomic_write(agents, merged if merged.endswith("\n") else merged + "\n")
+        patch_reference_image_support(workspace)
         written.append(str(workspace))
     return written
 
