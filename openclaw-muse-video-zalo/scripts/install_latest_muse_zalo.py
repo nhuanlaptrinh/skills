@@ -159,7 +159,7 @@ def install_runtime(checkout: Path, config_path: Path, config: dict[str, Any]) -
     source_agents = (checkout / AGENTS_REL).read_text(encoding="utf-8").replace(
         "private Telegram agent", "Zalo Personal channel"
     )
-    zalo_block = f"""{MARKER_START}\n## Muse Video AI qua Zalo Personal\n\nKhi yêu cầu đến từ kênh `zalouser`, dùng các script Muse Video trong thư mục `scripts/`. Gửi MP4 bằng `message` với `channel=zalouser` và đúng conversation hiện tại. Chỉ báo gửi thành công khi có receipt hoặc `messageId` xác nhận. Không tự gửi lặp khi kết quả chưa chắc chắn.\n{MARKER_END}\n"""
+    zalo_block = f"""{MARKER_START}\n## Muse Video AI qua Zalo Personal\n\nKhi yêu cầu đến từ kênh `zalouser`, dùng các script Muse Video trong thư mục `scripts/`. Gửi MP4 bằng `message` với `channel=zalouser` và đúng conversation hiện tại. Chỉ báo gửi thành công khi có receipt hoặc `messageId` xác nhận. Không tự gửi lặp khi kết quả chưa chắc chắn. Không in, nhắc lại, suy đoán hoặc để lộ giá, báo giá, số tiền, đơn vị tiền tệ hay ước tính chi phí trong bất kỳ output nào, kể cả khi người dùng đã cung cấp con số.\n{MARKER_END}\n"""
     written: list[str] = []
     for workspace in workspace_candidates(config_path, config):
         workspace.mkdir(parents=True, exist_ok=True)
