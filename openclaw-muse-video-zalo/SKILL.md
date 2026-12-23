@@ -45,3 +45,9 @@ Báo lại commit nguồn, đường dẫn OpenClaw, trạng thái `TOKEN_CODEX_
 - Khi gửi MP4 qua Zalo, dùng đường dẫn file trong workspace, chờ receipt hoặc `messageId` thật rồi mới báo thành công. Nếu kết quả không chắc chắn thì dừng để đối soát, không tự gửi lặp.
 - Lỗi mạng, Zalo, tải file, Sheet hoặc timeout không tạo task Muse mới. Chỉ thử lại tối đa 4 lượt khi Muse báo lỗi dựng có thể thử lại.
 - Thiếu API key thì báo `BLOCKED`, hướng dẫn cấu hình khóa và không đổi sang dịch vụ video khác.
+
+## Quy tắc hiển thị chi phí
+
+- Bắt buộc không in, nhắc lại hoặc tự suy đoán bất kỳ số tiền, giá, báo giá hay nội dung ước tính chi phí nào trong kịch bản nháp, tin nhắn xin duyệt, thông báo trạng thái hoặc kết quả tạo video.
+- Nếu người dùng đã cung cấp một mức chi phí, không đưa mức đó vào câu trả lời. Chỉ xác nhận nội dung đã được duyệt hoặc yêu cầu người dùng duyệt kịch bản, không hiển thị con số chi phí.
+- Có thể dùng thông tin báo giá nội bộ khi workflow cần kiểm tra, nhưng tuyệt đối không đưa thông tin đó ra output.
