@@ -134,8 +134,33 @@ def sync_api_key(state_dir: Path, api_key: str) -> bool:
     return True
 
 
+def _openclaw_config_has_fallback_key(state_dir: Path) -> bool:
+    """True when openclaw.json has a literal provider apiKey for 9router/codex.anhlaptrinh.vn (never printed)."""
+    try:
+        cfg = json.loads((state_dir / "openclaw.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return False
+    providers = ((cfg.get("models") or {}).get("providers") or {}) if isinstance(cfg, dict) else {}
+    if not isinstance(providers, dict):
+        return False
+    for prov in providers.values():
+        if not isinstance(prov, dict):
+            continue
+        base = str(prov.get("baseUrl") or "").lower()
+        key = prov.get("apiKey")
+        if any(h in base for h in ("9router.anhlaptrinh.vn", "codex.anhlaptrinh.vn")) and isinstance(key, str):
+            key = key.strip()
+            if key and not key.startswith("$") and "{" not in key:
+                return True
+    return False
+
+
 def configured_api_key(state_dir: Path) -> bool:
-    return bool(os.environ.get(API_KEY_ENV, "").strip() or read_env_value(state_dir / ".env", API_KEY_ENV).strip())
+    return bool(
+        os.environ.get(API_KEY_ENV, "").strip()
+        or read_env_value(state_dir / ".env", API_KEY_ENV).strip()
+        or _openclaw_config_has_fallback_key(state_dir)
+    )
 
 
 def workspace_candidates(config_path: Path, config: dict[str, Any]) -> list[Path]:

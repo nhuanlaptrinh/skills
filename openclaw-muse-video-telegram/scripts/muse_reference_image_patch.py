@@ -280,11 +280,40 @@ def patch_workspace(workspace: Path) -> list[str]:
     agents = workspace / "AGENTS.md"
     if client.is_file():
         results.append(f"{client}: {patch_client(client)}")
+        results.append(f"{client}: key-fallback {patch_key_fallback(workspace)}")
     if policy.is_file():
         results.append(f"{policy}: {patch_policy(policy)}")
     if agents.is_file():
         results.append(f"{agents}: {patch_agents(agents)}")
     return results
+
+
+# muse-openclaw-config-key-fallback v1: post-install patch so read_api_key() falls back to
+# the OpenClaw provider key (models.providers -> 9router/codex.anhlaptrinh.vn) when
+# TOKEN_CODEX_API_KEY is not set in env/.env. Never prints the key.
+import subprocess as _kf_subprocess
+import sys as _kf_sys
+import tempfile as _kf_tempfile
+
+_KEY_FALLBACK_PATCHER = '#!/usr/bin/env python3\n"""Add OpenClaw openclaw.json fallback for TOKEN_CODEX_API_KEY to muse_video_client.py (idempotent)."""\nimport sys\nfrom pathlib import Path\n\nMARKER = "# muse-openclaw-config-key-fallback v1"\n\nFALLBACK = \'\'\'\n\n\'\'\' + MARKER + \'\'\'\n_MUSE_FALLBACK_HOSTS = ("9router.anhlaptrinh.vn", "codex.anhlaptrinh.vn")\n\n\ndef _muse_state_dirs() -> list[Path]:\n    dirs: list[Path] = []\n\n    def add(p: Path) -> None:\n        if p not in dirs:\n            dirs.append(p)\n\n    cfg = (os.environ.get("OPENCLAW_CONFIG_PATH") or "").strip()\n    if cfg:\n        add(Path(cfg).expanduser().parent)\n    state_dir = (os.environ.get("OPENCLAW_STATE_DIR") or "").strip()\n    if state_dir:\n        add(Path(state_dir).expanduser())\n    try:\n        # <state>/workspace/scripts/muse_video_client.py -> <state>\n        add(Path(__file__).resolve().parents[2])\n    except (IndexError, OSError):\n        pass\n    add(Path.cwd() / ".openclaw")\n    add(Path.home() / ".openclaw")\n    return dirs\n\n\ndef _muse_key_from_openclaw_config() -> str:\n    """Fallback: read the OpenClaw provider key for 9router/codex from openclaw.json. Never prints it."""\n    for state in _muse_state_dirs():\n        path = state / "openclaw.json"\n        if not path.is_file():\n            continue\n        try:\n            cfg = json.loads(path.read_text(encoding="utf-8-sig"))\n        except (OSError, ValueError):\n            continue\n        providers = ((cfg.get("models") or {}).get("providers") or {}) if isinstance(cfg, dict) else {}\n        if not isinstance(providers, dict):\n            continue\n        order: list[str] = []\n        primary = ((((cfg.get("agents") or {}).get("defaults") or {}).get("model")) or {})\n        primary = primary.get("primary") if isinstance(primary, dict) else primary\n        if isinstance(primary, str) and "/" in primary:\n            order.append(primary.split("/", 1)[0])\n        order.extend(k for k in providers if k not in order)\n        for name in order:\n            prov = providers.get(name)\n            if not isinstance(prov, dict):\n                continue\n            base = str(prov.get("baseUrl") or "").lower()\n            if not any(h in base for h in _MUSE_FALLBACK_HOSTS):\n                continue\n            key = prov.get("apiKey")\n            if isinstance(key, str):\n                key = key.strip()\n                if key.lower().startswith("bearer "):\n                    key = key[7:].strip()\n                if key and not key.startswith("$") and "{" not in key:\n                    return key\n    return ""\n\'\'\' + "# muse-openclaw-config-key-fallback end" + \'\'\'\n\n\ndef read_api_key() -> str:\'\'\'\n\nOLD_READ_START = "\\n\\ndef read_api_key() -> str:"\nOLD_TAIL = \'\'\'        candidates.append(Path.cwd() / ".env")\n        for candidate in candidates:\n            key = _key_from_env_file(candidate)\n            if key:\n                break\n    if not key:\n        raise MuseVideoError(\'\'\'\nNEW_TAIL = \'\'\'        candidates.append(Path.cwd() / ".env")\n        for state in _muse_state_dirs():\n            candidates.append(state / ".env")\n        seen: set[str] = set()\n        for candidate in candidates:\n            if str(candidate) in seen:\n                continue\n            seen.add(str(candidate))\n            key = _key_from_env_file(candidate)\n            if key:\n                break\n    if not key:\n        key = _muse_key_from_openclaw_config()\n    if not key:\n        raise MuseVideoError(\'\'\'\n\n\ndef patch(path: Path) -> str:\n    s = path.read_text(encoding="utf-8")\n    if MARKER in s:\n        return "already"\n    if s.count(OLD_READ_START) != 1 or s.count(OLD_TAIL) != 1:\n        return "STOP: anchors not found exactly once"\n    if "\\nimport json" not in s and not s.startswith("import json"):\n        return "STOP: json not imported"\n    s = s.replace(OLD_READ_START, FALLBACK, 1).replace(OLD_TAIL, NEW_TAIL, 1)\n    compile(s, str(path), "exec")\n    mode = path.stat().st_mode & 0o777\n    tmp = path.with_suffix(".py.fallback-tmp")\n    tmp.write_text(s, encoding="utf-8")\n    tmp.chmod(mode)\n    tmp.replace(path)\n    return "patched"\n\n\nif __name__ == "__main__":\n    rc = 0\n    for a in sys.argv[1:]:\n        res = patch(Path(a))\n        print(f"{a}: {res}")\n        if res.startswith("STOP"):\n            rc = 2\n    sys.exit(rc)\n'
+
+
+def patch_key_fallback(workspace: Path) -> str:
+    client = workspace / "scripts" / "muse_video_client.py"
+    if not client.is_file():
+        return "missing"
+    fd, tmp = _kf_tempfile.mkstemp(prefix="muse-key-fallback-", suffix=".py")
+    try:
+        with open(fd, "w", encoding="utf-8") as f:
+            f.write(_KEY_FALLBACK_PATCHER)
+        p = _kf_subprocess.run([_kf_sys.executable, tmp, str(client)], capture_output=True, text=True)
+    finally:
+        try:
+            Path(tmp).unlink()
+        except OSError:
+            pass
+    out = (p.stdout or "").strip().rsplit(": ", 1)[-1] or (p.stderr or "").strip()[-200:]
+    return out if p.returncode == 0 else "FAILED " + out
 
 
 if __name__ == "__main__":

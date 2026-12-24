@@ -21,7 +21,7 @@ Dùng skill này khi OpenClaw đã được cài và người dùng muốn tạo
 2. Bot Muse riêng dùng `--telegram-mode separate_bot --bot-token <telegram-bot-token>`.
 3. Bot Telegram hiện có dùng `--telegram-mode existing_bot`. Không yêu cầu token mới.
 4. Chỉ truyền `--owner-ids` hoặc `--group-ids` khi người dùng cung cấp hoặc yêu cầu thay đổi.
-5. API dùng `https://codex.anhlaptrinh.vn/v1`, model `muse-2`, biến bảo mật `TOKEN_CODEX_API_KEY`. Không ghi API key, bot token hoặc private ID vào skill, log hay câu trả lời.
+5. API dùng `https://codex.anhlaptrinh.vn/v1`, model `muse-2`, biến bảo mật `TOKEN_CODEX_API_KEY`. Không ghi API key, bot token hoặc private ID vào skill, log hay câu trả lời. Nếu không có `TOKEN_CODEX_API_KEY` trong env/`.env`, `read_api_key()` tự dùng API key OpenClaw trong `openclaw.json` (`models.providers` trỏ tới `9router.anhlaptrinh.vn` hoặc `codex.anhlaptrinh.vn`); không bao giờ in khóa. Bản vá này do `muse_reference_image_patch.py` áp sau khi chép runtime. <!-- muse-key-fallback-doc -->
 
 Ví dụ bot hiện có:
 
