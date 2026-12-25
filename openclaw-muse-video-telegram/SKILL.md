@@ -95,3 +95,18 @@ Khi video có lời thoại, tạo MP3 trước bằng `muse-face-video/scripts/
 - Client gọi API bất đồng bộ, theo dõi `/v1/history/{task_id}`, rồi tải `result.audio_url`.
 - Chỉ tiếp tục tạo task Muse khi TTS hoàn tất và file MP3 hợp lệ.
 - Không hiển thị chi phí hoặc API key trong tin nhắn Telegram/Zalo.
+
+
+## Bắt buộc chọn giọng đọc trước khi tạo video
+
+Với mọi video có lời thoại, trước khi gọi TTS hoặc tạo task Muse, phải hỏi người dùng chọn **giọng nam** hoặc **giọng nữ**. Không tự chọn giọng mặc định khi người dùng chưa trả lời.
+
+- Nếu người dùng chọn nam, chạy TTS với `--gender male`.
+- Nếu người dùng chọn nữ, chạy TTS với `--gender female`.
+- Nếu người dùng đã nói rõ giới tính giọng trong yêu cầu ban đầu, dùng lựa chọn đó và không hỏi lại.
+- Chỉ sau khi nhận được lựa chọn hợp lệ mới tạo MP3 bằng `giongai_tts_client.py`, rồi truyền audio vào Muse qua `reference_audios`.
+- Nếu người dùng yêu cầu video không lời hoặc không có giọng đọc, không cần hỏi lựa chọn giọng.
+
+Mẫu hỏi bằng tiếng Việt:
+
+> Anh muốn video dùng giọng nam hay giọng nữ?

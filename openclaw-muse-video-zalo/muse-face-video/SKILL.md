@@ -80,3 +80,18 @@ python3 scripts/giongai_tts_client.py --text "..." --gender female --output /tmp
 ```
 
 Client dùng API bất đồng bộ của `https://api.giongai.cloud`, poll đến khi hoàn tất và tải `result.audio_url`. Không ghi API key vào skill, log, prompt hoặc tin nhắn.
+
+
+## Bắt buộc chọn giọng đọc trước khi tạo video
+
+Với mọi video có lời thoại, trước khi gọi TTS hoặc tạo task Muse, phải hỏi người dùng chọn **giọng nam** hoặc **giọng nữ**. Không tự chọn giọng mặc định khi người dùng chưa trả lời.
+
+- Nếu người dùng chọn nam, chạy TTS với `--gender male`.
+- Nếu người dùng chọn nữ, chạy TTS với `--gender female`.
+- Nếu người dùng đã nói rõ giới tính giọng trong yêu cầu ban đầu, dùng lựa chọn đó và không hỏi lại.
+- Chỉ sau khi nhận được lựa chọn hợp lệ mới tạo MP3 bằng `giongai_tts_client.py`, rồi truyền audio vào Muse qua `reference_audios`.
+- Nếu người dùng yêu cầu video không lời hoặc không có giọng đọc, không cần hỏi lựa chọn giọng.
+
+Mẫu hỏi bằng tiếng Việt:
+
+> Anh muốn video dùng giọng nam hay giọng nữ?
