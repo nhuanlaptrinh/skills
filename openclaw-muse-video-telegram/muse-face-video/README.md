@@ -9,8 +9,8 @@ Dùng `scripts/muse_video_client.py` để tạo video text-to-video / prompt + 
 Dùng `scripts/muse_face_video_client.py` với:
 - `--video`: video mẫu cục bộ, client tự chuẩn hóa và upload lên `MUSE_VIDEO_HOST_URL`
 - `--face`: ảnh khuôn mặt cần thay
-- `--audio-original`: giữ nguyên audio gốc của video mẫu
-- hoặc không truyền `--audio-original` để Muse tự tạo giọng đọc (cần lời thoại hoặc dùng `--suggest-script`)
+- `--audio-original`: tùy chọn tương thích, còn audio gốc của video cục bộ được giữ tự động
+- với video không có audio hoặc chỉ dùng `--video-url`, cần `--audio-url` hoặc Muse sẽ tạo giọng đọc theo lời thoại
 - `--duration`, `--output`, `--poll`
 
 Ví dụ giữ audio gốc:

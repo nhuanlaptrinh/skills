@@ -108,9 +108,14 @@ def build_create_payload(
         "resolution": RESOLUTION,
         "aspect_ratio": aspect["aspect_ratio"],
         "duration": resolved["duration"],
+        # Generic text/image-to-video jobs must contain a soundtrack.  The
+        # reference-video face-replacement pipeline has its own task builder
+        # and explicitly sets this to False when it remuxes the source audio.
+        "generate_audio": True,
     }
     if audio_prompt:
         payload["prompt"] = prompt.rstrip() + " Âm thanh: " + audio_prompt.strip()
+        payload["audio_prompt"] = audio_prompt.strip()
     return {"ok": True, "payload": payload}
 
 

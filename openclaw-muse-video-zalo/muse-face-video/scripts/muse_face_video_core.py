@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import math
 import os
 import queue
 from pathlib import Path
@@ -297,10 +298,12 @@ def probe_video(path: Path) -> dict[str, Any]:
         raise ToolError("Video nguồn không có thời lượng hợp lệ.")
     streams = data.get("streams") if isinstance(data, dict) else []
     video_stream = next((s for s in streams or [] if s.get("codec_type") == "video"), {})
+    audio_stream = next((s for s in streams or [] if s.get("codec_type") == "audio"), {})
     return {
         "duration_seconds": round(duration, 3),
         "width": int(video_stream.get("width") or 0),
         "height": int(video_stream.get("height") or 0),
+        "has_audio": bool(audio_stream),
     }
 
 
@@ -352,6 +355,42 @@ def normalize_source_video(source: Path, destination: Path) -> None:
     )
     if not destination.is_file() or destination.stat().st_size < 10_000:
         raise ToolError("Không tạo được video mẫu MP4 để gửi cho Muse.")
+
+
+def mux_original_audio(source_video: Path, generated_video: Path, destination: Path) -> None:
+    """Replace the generated soundtrack with the original audio exactly.
+
+    The first fallback keeps compatible source codecs untouched; if remuxing
+    fails because of timestamp/codec constraints, the second pass re-encodes
+    audio while keeping it as the only audio track and without target-length
+    trimming. Video is always stream-copied.
+    """
+    ffmpeg = find_binary("ffmpeg")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    attempts = [
+        [
+            ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+            "-i", str(generated_video), "-i", str(source_video),
+            "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "copy",
+            "-map_metadata", "0", "-shortest", "-movflags", "+faststart", str(destination),
+        ],
+        [
+            ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+            "-i", str(generated_video), "-i", str(source_video),
+            "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac",
+            "-b:a", "192k", "-map_metadata", "0", "-shortest", "-movflags", "+faststart", str(destination),
+        ],
+    ]
+    for index, command in enumerate(attempts):
+        try:
+            run_media(command)
+            if destination.is_file() and destination.stat().st_size > 10_000:
+                return
+        except ToolError:
+            if index == len(attempts) - 1:
+                raise
+            destination.unlink(missing_ok=True)
+    raise ToolError("Không ghép được audio gốc vào video Muse.")
 
 
 def request_json(method: str, path: str, *, body: dict[str, Any] | None = None, idempotency_key: str = "") -> dict[str, Any]:
@@ -438,21 +477,48 @@ def wait_for_public_video(url: str, *, timeout_seconds: float = 60.0) -> None:
     raise ToolError(f"Đường dẫn HTTPS tạm cho video mẫu chưa sẵn sàng: {last_error or 'timeout'}")
 
 
-def build_prompt(dialogue: str, duration: int) -> str:
+def wait_for_public_media(url: str, *, expected_prefix: str, timeout_seconds: float = 60.0) -> None:
+    """Wait until a temporary HTTPS URL serves the expected media type."""
+    deadline = time.monotonic() + timeout_seconds
+    last_error = ""
+    while time.monotonic() < deadline:
+        try:
+            request = Request(url, headers={"Range": "bytes=0-31", "User-Agent": "MuseFaceVideoTool/1.0"})
+            with urlopen(request, timeout=5) as response:
+                content_type = str(response.headers.get("Content-Type") or "").lower()
+                status = int(getattr(response, "status", 200))
+                if status in {200, 206} and (not content_type or content_type.startswith(expected_prefix)):
+                    return
+                last_error = f"HTTP {status}, Content-Type {content_type or 'unknown'}"
+        except (HTTPError, URLError, OSError, ValueError) as exc:
+            last_error = safe_error(exc)
+        time.sleep(0.75)
+    raise ToolError(f"Đường dẫn HTTPS tạm cho media chưa sẵn sàng: {last_error or 'timeout'}")
+
+
+def build_prompt(dialogue: str, duration: int, *, preserve_audio: bool = False) -> str:
     text = dialogue.strip()
-    if not text:
+    if not text and not preserve_audio:
         raise ToolError("Lời thoại không được để trống.")
+    if preserve_audio:
+        audio_instruction = (
+            "Không tạo lời thoại, giọng đọc, voice-over hoặc audio mới; không yêu cầu nhân vật nói lại. "
+            "Chỉ dựng phần hình ảnh, vì audio gốc sẽ được ghép lại nguyên bản sau khi Muse hoàn tất."
+        )
+        dialogue_instruction = "Không thêm bất kỳ lời thoại hay âm thanh mới nào."
+    else:
+        audio_instruction = "Đọc lời thoại bằng tiếng Việt với khẩu hình tự nhiên."
+        dialogue_instruction = f'Lời thoại phải nói nguyên văn, không thêm câu: "{text}".'
     return (
         f"Tạo lại video dọc 9:16 dài đúng {duration} giây bằng tiếng Việt. "
         "Dùng @Video1 làm video mẫu cho bố cục, góc máy, tư thế, bối cảnh và nhịp chuyển động. "
         "Dùng ảnh tham chiếu làm khuôn mặt chính xác của người dẫn. Giữ đúng một người dẫn, không đổi khuôn mặt, "
-        "không thêm người khác, chuyển động môi tự nhiên và khung hình ổn định. "
-        "Lời thoại phải nói nguyên văn, không thêm câu: "
-        f'"{text}". Không phụ đề, không logo, không watermark.'
+        "không thêm người khác, chuyển động và khung hình ổn định. "
+        f"{audio_instruction} {dialogue_instruction} Không phụ đề, không logo, không watermark."
     )
 
 
-def create_task(*, prompt: str, image_url: str, video_url: str, duration: int, aspect_ratio: str, job_id: str, audio_url: str = "") -> str:
+def create_task(*, prompt: str, image_url: str, video_url: str, duration: int, aspect_ratio: str, job_id: str, audio_url: str = "", preserve_audio: bool = False) -> str:
     payload = {
         "model": MODEL,
         "prompt": prompt,
@@ -464,6 +530,11 @@ def create_task(*, prompt: str, image_url: str, video_url: str, duration: int, a
     }
     if audio_url:
         payload["reference_audios"] = [audio_url]
+    if preserve_audio:
+        # Prevent Muse from inventing a replacement voice. The final mux below
+        # still uses the source audio bit-for-bit whenever the source codec is
+        # MP4-compatible (normally AAC).
+        payload["generate_audio"] = False
     result = request_json("POST", "/videos/tasks", body=payload, idempotency_key=job_id)
     data = result.get("data") if isinstance(result.get("data"), dict) else result
     task_id = str(data.get("id") or data.get("task_id") or "").strip()
@@ -596,6 +667,10 @@ class JobStore:
             "dialogue": dialogue,
             "duration": duration,
             "aspect_ratio": aspect_ratio,
+            # Face replacement jobs always preserve the reference soundtrack.
+            # The flag is explicit in persisted jobs so older workers do not
+            # silently fall back to Muse-generated speech.
+            "preserve_audio": True,
             "dir": str(job_dir),
             "output": "",
         }
@@ -634,19 +709,28 @@ def process_job(store: JobStore, job_id: str) -> None:
             raise ToolError("Thiếu video hoặc ảnh khuôn mặt trong job.")
         store.update(job_id, status="preparing", message="Đang chuẩn bị video mẫu và ảnh khuôn mặt.")
         normalized = job_dir / "source-reference.mp4"
+        source_has_audio = bool(probe_video(source).get("has_audio"))
         normalize_source_video(source, normalized)
         face_url = upload_reference_image(face)
         host = TemporaryVideoHost(store.data_dir)
         try:
             video_url = host.publish(normalized)
-            prompt = build_prompt(str(job["dialogue"]), int(job["duration"]))
+            preserve_audio = bool(job.get("preserve_audio", True) and source_has_audio)
+            # Match the generated visual duration to the source when keeping
+            # its soundtrack. Rounding up prevents the final mux from cutting
+            # the last fractional second of the original audio.
+            requested_duration = int(job["duration"])
+            if preserve_audio:
+                requested_duration = min(MAX_DURATION, max(MIN_DURATION, math.ceil(float(probe_video(source)["duration_seconds"]))))
+            prompt = build_prompt(str(job.get("dialogue") or ""), requested_duration, preserve_audio=preserve_audio)
             task_id = create_task(
                 prompt=prompt,
                 image_url=face_url,
                 video_url=video_url,
-                duration=int(job["duration"]),
+                duration=requested_duration,
                 aspect_ratio=str(job["aspect_ratio"]),
                 job_id=job_id,
+                preserve_audio=preserve_audio,
             )
             store.update(job_id, status="processing", message="Muse đang tạo video mới.", task_id=task_id)
             deadline = time.monotonic() + 30 * 60
@@ -656,7 +740,13 @@ def process_job(store: JobStore, job_id: str) -> None:
                     if not state["media_url"]:
                         raise ToolError("Muse báo hoàn tất nhưng chưa có URL MP4.")
                     output = job_dir / "museai-face-video.mp4"
-                    download_video(state["media_url"], output)
+                    if preserve_audio:
+                        generated = job_dir / "museai-face-video.muse-generated.mp4"
+                        download_video(state["media_url"], generated)
+                        mux_original_audio(source, generated, output)
+                        generated.unlink(missing_ok=True)
+                    else:
+                        download_video(state["media_url"], output)
                     store.update(job_id, status="succeeded", message="Đã tạo xong video.", output=str(output))
                     return
                 if state["status"] in TERMINAL_FAILURE:

@@ -340,6 +340,22 @@ def compose_prompt(
     prompt = (prompt or "").strip()
     user_request = (user_request or "").strip()
     approved_dialogue = (approved_dialogue or "").strip()
+    # Unlike the face-replacement/reference-video path, a normal text/image
+    # video has no source soundtrack to preserve.  Always ask Muse to create
+    # spoken Vietnamese audio.  If the caller supplied no script, Muse writes
+    # a short, context-appropriate line itself rather than returning a silent
+    # clip.  Explicit silent/no-audio requests remain respected.
+    silent_request = any(
+        marker in " ".join([prompt, user_request]).lower()
+        for marker in ("không lời", "khong loi", "không nói", "khong noi", "silent", "no audio", "không âm thanh", "khong am thanh")
+    )
+    speech_hint = (
+            "Tạo audio/giọng nói tiếng Việt tự nhiên. Nếu chưa có lời thoại được cung cấp, "
+            "tự viết một lời thoại ngắn phù hợp với nội dung và để nhân vật nói rõ ràng; "
+            "không trả về video câm."
+    )
+    if not approved_dialogue and not silent_request and speech_hint.lower() not in prompt.lower():
+        prompt = (prompt + " " + speech_hint).strip()
     if not user_request and not approved_dialogue:
         return prompt
     from muse_video_policy import mentions_reference_image
@@ -353,7 +369,10 @@ def compose_prompt(
         if approved_dialogue and approved_dialogue not in prompt:
             parts.append("Lời thoại: " + approved_dialogue)
         return " ".join(parts).strip()
-    return default_visual_prompt(user_request or prompt, approved_dialogue)
+    result = default_visual_prompt(user_request or prompt, approved_dialogue)
+    if not approved_dialogue and not silent_request and speech_hint.lower() not in result.lower():
+        result = (result + " " + speech_hint).strip()
+    return result
 
 
 def create_task(
