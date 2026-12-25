@@ -41,6 +41,18 @@ Skill hợp nhất dùng để cài đặt, kiểm tra hoặc nâng cấp cơ ch
   - *Member lưu dữ liệu trong container/overlay* (ví dụ `dinh`): dùng `--handoff-container-dir /root/.openclaw/workspace/memory` thay cho `--handoff-dir <overlay path>` để note được ghi qua `docker exec` (bot thấy ngay, tránh trễ overlay).
 - **Lưu ý đường dẫn `--member-data-dir`**: phải là thư mục trên host chứa trực tiếp `.openclaw/openclaw.json` và `.openclaw/state/openclaw.sqlite` (ví dụ `/root/Apps/member_vps/docker-users/data/<member>/root` nếu `HOME=/root`, hoặc `/root/Apps/member_vps/docker-users/data/<member>` nếu `HOME=/home/<member>`). Luôn đối chiếu `docker inspect` trước khi chạy.
 
+- **Không reset ngang phiên đang chờ tác vụ nền (incident 2026-12-26 00:07 ICT, VPS3 `anhlaptrinhthu`, nhóm `Demo_AH`, OpenClaw `2026.12.13`)**:
+  - *Sự cố*: phiên nhóm giao việc theo dõi video Muse cho subagent (`sessions_spawn`) rồi chờ. Subagent xong lúc 00:07:02 và đánh thức phiên chính để gửi MP4; lượt cron xoay phiên bắt đầu 00:06:02 reset phiên đó lúc ~00:07:19 (`abortCause: "reset"`) vì phiên chính trông "rảnh" (không có active run, đã quá 180s kể từ lần cập nhật cuối). Video đã dựng xong nhưng không được gửi vào nhóm.
+  - *Guard mới* (kiểm tra cùng lúc với tín hiệu bận cũ, cả `mode=idle` lẫn `mode=force`, và kiểm tra lại ngay trước `sessions.reset`). Hoãn reset phiên cha khi:
+    - `sessions.list` báo `hasActiveSubagentRun=true` hoặc `subagentRunState` đang chạy/chờ.
+    - `state/openclaw.sqlite` bảng `subagent_runs` (khớp `requester_session_key` hoặc `controller_session_key` = phiên cha): subagent con đang chạy/chờ (execution chưa kết thúc), **hoặc vừa kết thúc / vừa giao kết quả về phiên cha trong `--subagent-grace-seconds` (mặc định 180s)**, hoặc kết quả còn chờ giao (`delivery.status` chưa kết thúc như `pending`) trong vòng `--subagent-pending-delivery-max-seconds` (mặc định 1800s sau khi con kết thúc; dòng `pending` cũ bị bỏ quên không chặn mãi). Subagent lồng nhau (cháu đang chạy) cũng giữ phiên gốc.
+    - `task_runs` có task nền (`runtime='subagent'` hoặc có `child_session_key`) của phiên đó chưa kết thúc hoặc vừa kết thúc trong 180s.
+    - `session_nodes` (agent DB) có phiên con (`parent_session_key`/`spawned_by`) đang `running` hoặc vừa hoạt động trong 180s.
+    - Phiên vừa có hoạt động (`updatedAt`/`lastActivityAt`/`lastInteractionAt`) trong `--recent-activity-grace-seconds` (mặc định 120s), áp dụng cả `mode=force`.
+  - Log hoãn: `defer session=… mode=idle|force tokens=… reason=SKIP:<lý do> deferred_for=Ns`, ví dụ `reason=SKIP:subagent_recent(17s)`, `reason=SKIP:subagent_running(running)`, `reason=SKIP:recent_activity(40s<120s)`.
+  - *SQLite cũ trong container*: trên Ubuntu 22.04 (ví dụ `user-dinh`) Python 3.10 đi kèm SQLite 3.37 không mở được `openclaw-agent.sqlite` (`malformed database schema … near ">>"` do generated column JSON `->>`), nên probe cũ báo `busy_probe=unavailable` và bỏ qua kiểm tra pending inputs. Bản này vẫn đọc `state/openclaw.sqlite` bằng Python; nếu agent DB không mở được bằng Python thì đọc pending inputs và `session_nodes` **chỉ đọc** qua `node:sqlite` của Node trong container (log `busy_probe_notes=agent_db_via_node`). Nếu cả hai đều không đọc được: `pending_inputs_unknown`; nếu không đọc được `subagent_runs`: `subagent_probe_unavailable` — khi đó phiên được hoãn (fail-closed) thay vì reset mù.
+  - Kiểm thử: `python3 scripts/test_subagent_guard.py`.
+
 ### Dry-run (Bắt buộc chạy trước)
 
 ```bash
@@ -117,6 +129,7 @@ python3 "$BASE/scripts/test_rotation.py"
 python3 "$BASE/scripts/test_installer.py"
 python3 "$BASE/scripts/test_compat.py"
 python3 "$BASE/scripts/test_busy_queue.py"   # hoãn phiên bận + gỡ lane kẹt (incident 2026-12-09)
+python3 "$BASE/scripts/test_subagent_guard.py"   # hoãn phiên cha đang chờ tác vụ nền (incident 2026-12-26)
 
 # Xem cron và log sau khi cài:
 crontab -l | grep -A2 -B1 'member_<member>_sessions_70k'

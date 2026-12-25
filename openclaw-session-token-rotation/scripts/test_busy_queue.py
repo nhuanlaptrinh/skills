@@ -84,7 +84,7 @@ class DeferralTests(unittest.TestCase):
             self.assertEqual(gw.resets, [])
             self.assertIn("defer session=agent:main:zalouser#", log)
             self.assertIn("mode=force", log)
-            self.assertIn("reason=pending_inputs=1", log)
+            self.assertIn("reason=SKIP:pending_inputs=1", log)
             self.assertIn("summary reset=0 deferred=1", log)
             saved = json.loads((Path(tmp) / "session_rotation_deferrals_fixturedigest.json").read_text())
             self.assertEqual(list(saved), [rotation.label(KEY)])
@@ -93,10 +93,10 @@ class DeferralTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             gw = FakeGateway([session()])
             log = run_rotate(make_args(tmp), gw, [{KEY: {"pending_inputs": 0, "ingress_unsettled": 3}}])
-            self.assertIn("reason=ingress_unsettled=3", log)
+            self.assertIn("reason=SKIP:ingress_unsettled=3", log)
             gw2 = FakeGateway([session(hasActiveRun=True, activeRunIds=["r1"], status="running")])
             log2 = run_rotate(make_args(tmp), gw2, [{}])
-            self.assertIn("reason=active_run", log2)
+            self.assertIn("reason=SKIP:active_run", log2)
             self.assertEqual(gw.resets + gw2.resets, [])
 
     def test_idle_candidate_is_deferred_when_queue_busy(self):

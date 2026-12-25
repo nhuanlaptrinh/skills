@@ -100,6 +100,27 @@ def parse_args():
         help="Absolute path INSIDE the container for handoff notes, written via docker exec (use instead of "
              "--handoff-dir for members whose data dir lives inside the container / overlay).",
     )
+    parser.add_argument(
+        "--subagent-grace-seconds",
+        type=int,
+        default=180,
+        help="Defer resetting a parent session while a child subagent/task is running, or for this many seconds after "
+             "the child ended / its completion was delivered (default 180), so the parent can wake up and deliver.",
+    )
+    parser.add_argument(
+        "--subagent-pending-delivery-max-seconds",
+        type=int,
+        default=1800,
+        help="A finished child whose completion delivery is still pending/undelivered defers the parent reset for at "
+             "most this long after the child ended (default 1800); older stale 'pending' rows do not block forever.",
+    )
+    parser.add_argument(
+        "--recent-activity-grace-seconds",
+        type=int,
+        default=120,
+        help="Defer resetting a session (force mode included) whose updatedAt/lastActivityAt/lastInteractionAt is "
+             "within this many seconds (default 120, 0 disables).",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument(
         "--force",
@@ -141,6 +162,8 @@ def parse_args():
             parser.error("use either --handoff-dir or --handoff-container-dir, not both")
         if not args.handoff_container_dir.startswith("/") or not re.fullmatch(r"[A-Za-z0-9_./-]+", args.handoff_container_dir):
             parser.error("handoff-container-dir must be an absolute, plain path inside the container")
+    if args.subagent_grace_seconds < 0 or args.subagent_pending_delivery_max_seconds < 0 or args.recent_activity_grace_seconds < 0:
+        parser.error("grace windows must be >= 0")
     if args.max_force_deferral_seconds < 60 or args.stuck_min_attempts < 1:
         parser.error("max-force-deferral-seconds >= 60 and stuck-min-attempts >= 1 required")
     return args
@@ -341,15 +364,47 @@ def has(c, table):
 def lane(key):
     parts = key.split(":")
     return (parts[2], ":".join(parts[3:])) if len(parts) >= 5 else (None, None)
-if not (os.path.exists(state_db) and os.path.exists(agent_db)):
+if not os.path.exists(state_db):
     print(json.dumps({"ok": False, "reason": "db_missing"})); sys.exit(0)
-a = connect(agent_db)
+a = None
+agent_error = None
+if os.path.exists(agent_db):
+    try:
+        a = connect(agent_db)
+        a.execute("select count(*) from sqlite_master").fetchone()
+    except sqlite3.Error as exc:
+        # Older bundled SQLite (< 3.38, e.g. Ubuntu 22.04 / Python 3.10) cannot parse generated
+        # columns using JSON '->>' syntax: "malformed database schema ... near ">>"".
+        a = None
+        agent_error = type(exc).__name__
+else:
+    agent_error = "missing"
 s = connect(state_db, write=p["mode"] == "repair" and p.get("apply") is True)
+if p["mode"] == "subagents":
+    out = {"ok": True, "subagent_runs": [], "task_runs": [], "tables": []}
+    if has(s, "subagent_runs"):
+        out["tables"].append("subagent_runs")
+        cols = {r[1] for r in s.execute("pragma table_info(subagent_runs)")}
+        ctrl = "controller_session_key" if "controller_session_key" in cols else "NULL"
+        for rid, child, controller, requester, created, payload in s.execute(
+                "select run_id, child_session_key, %s, requester_session_key, created_at, payload_json from subagent_runs" % ctrl):
+            out["subagent_runs"].append({"child_session_key": child, "controller_session_key": controller,
+                                         "requester_session_key": requester, "created_at": created, "payload_json": payload})
+    if has(s, "task_runs"):
+        out["tables"].append("task_runs")
+        for requester, owner, child, runtime, status, ended in s.execute(
+                "select requester_session_key, owner_key, child_session_key, runtime, status, ended_at from task_runs "
+                "where runtime='subagent' or child_session_key is not null"):
+            out["task_runs"].append({"requester_session_key": requester, "owner_key": owner, "child_session_key": child,
+                                     "runtime": runtime, "status": status, "ended_at": ended})
+    print(json.dumps(out)); sys.exit(0)
 if p["mode"] == "probe":
     out = {}
     for key in p["keys"]:
         pending = ingress = 0
-        if has(a, "session_pending_inputs"):
+        if a is None:
+            pending = None
+        elif has(a, "session_pending_inputs"):
             q = "select count(*) from session_pending_inputs where session_key=? and state not in (%s)" % ",".join("?" * len(TERMINAL))
             pending = a.execute(q, (key,) + TERMINAL).fetchone()[0]
         channel, lane_key = lane(key)
@@ -358,8 +413,11 @@ if p["mode"] == "probe":
                 "select count(*) from channel_ingress_events where channel_id=? and lane_key=? and status in ('pending','claimed')",
                 (channel, lane_key)).fetchone()[0]
         out[key] = {"pending_inputs": pending, "ingress_unsettled": ingress}
-    print(json.dumps({"ok": True, "sessions": out})); sys.exit(0)
+    print(json.dumps({"ok": True, "sessions": out, "agent_db": "python" if a is not None else "unavailable",
+                      "agent_error": agent_error})); sys.exit(0)
 found = []
+if a is None:
+    print(json.dumps({"ok": False, "reason": "agent_db_unavailable", "agent_error": agent_error})); sys.exit(0)
 if has(a, "session_pending_inputs") and has(s, "channel_ingress_events"):
     rows = a.execute(
         "select session_key, message_json from session_pending_inputs "
@@ -414,24 +472,261 @@ def container_db(args, params, timeout=45):
     return data if isinstance(data, dict) and data.get("ok") is True else None
 
 
+
+# --- Subagent / busy guard helpers (incident 2026-12-26 Demo_AH) -------------------------------------
+NODE_AGENT_QUERY = r"""
+const fs = require("fs");
+let input = "";
+process.stdin.on("data", (c) => { input += c; });
+process.stdin.on("end", () => {
+  try {
+    const req = JSON.parse(input);
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(req.path, { readOnly: true });
+    const tables = db.prepare("select name from sqlite_master where type='table'").all().map((r) => r.name);
+    const out = { ok: true, pending: {}, children: [] };
+    if (tables.includes("session_pending_inputs")) {
+      const st = db.prepare("select count(*) as n from session_pending_inputs where session_key=? and state not in ('cancelled','consumed','completed','failed','interrupted')");
+      for (const k of req.keys) out.pending[k] = st.get(k).n;
+    } else {
+      out.pending_missing = true;
+    }
+    if (tables.includes("session_nodes")) {
+      out.children = db.prepare("select session_key, parent_session_key, spawned_by, status, updated_at, last_activity_at from session_nodes where parent_session_key is not null or spawned_by is not null").all();
+    } else {
+      out.nodes_missing = true;
+    }
+    console.log(JSON.stringify(out));
+  } catch (e) {
+    console.log(JSON.stringify({ ok: false, error: String((e && e.message) || e).slice(0, 200) }));
+  }
+});
+"""
+
+
+def node_agent_query(args, keys):
+    """Read-only fallback for openclaw-agent.sqlite through the container's Node (node:sqlite), used when the
+    container's Python sqlite3 cannot open the DB (generated column syntax '->>' needs SQLite >= 3.38)."""
+    path = f"{args.member_home.rstrip('/')}/.openclaw/agents/{args.agent}/agent/openclaw-agent.sqlite"
+    command = [
+        "docker", "exec", "-i", "-e", f"HOME={args.member_home}", args.container,
+        "node", "-e", NODE_AGENT_QUERY,
+    ]
+    try:
+        result = subprocess.run(command, input=json.dumps({"path": path, "keys": list(keys)}),
+                                capture_output=True, text=True, timeout=45)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode:
+        return None
+    try:
+        data = json.loads((result.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return None
+    return data if isinstance(data, dict) and data.get("ok") is True else None
+
+
+SUBAGENT_TERMINAL_EXEC = {"terminal", "done", "completed", "succeeded", "failed", "error", "killed", "cancelled",
+                          "canceled", "timeout", "timed_out", "aborted", "interrupted"}
+SUBAGENT_SETTLED_DELIVERY = {"delivered", "discarded", "failed", "not_applicable", "not-applicable", "suppressed",
+                             "skipped", "none", "expired"}
+TASK_TERMINAL = {"succeeded", "failed", "timed_out", "cancelled", "canceled", "lost", "completed", "done", "error",
+                 "killed", "timeout"}
+ACTIVE_SUBAGENT_RUN_STATES = {"active", "running", "pending", "queued", "starting", "waiting"}
+
+
+def _subagent_payload(raw):
+    try:
+        data = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    inner = data.get("parentCompletion")
+    return inner if isinstance(inner, dict) else data
+
+
+def subagent_guard(args, keys, node_children=None):
+    """Map parent session key -> list of guard reasons from state/openclaw.sqlite (subagent_runs, task_runs).
+
+    Reasons: subagent_running, subagent_recent(<s>s), subagent_delivery_pending, task_running.
+    Returns (result, ok). ok=False means the state DB could not be read.
+    """
+    grace_ms = getattr(args, "subagent_grace_seconds", 180) * 1000
+    pending_max_ms = getattr(args, "subagent_pending_delivery_max_seconds", 1800) * 1000
+    now_ms = int(time.time() * 1000)
+    params = {"mode": "subagents", "keys": list(keys)}
+    data = container_db(args, params)
+    if data is None:
+        return {}, False
+    runs = data.get("subagent_runs") if isinstance(data.get("subagent_runs"), list) else []
+    tasks = data.get("task_runs") if isinstance(data.get("task_runs"), list) else []
+    keyset = set(keys)
+    result = {k: [] for k in keys}
+
+    def add(parent, reason):
+        if parent in keyset and reason not in result[parent]:
+            result[parent].append(reason)
+
+    child_to_parents = {}
+    for row in runs:
+        parents = {row.get("requester_session_key"), row.get("controller_session_key")} - {None}
+        child = row.get("child_session_key")
+        for parent in parents:
+            if child:
+                child_to_parents.setdefault(child, set()).add(parent)
+        relevant = parents & keyset
+        if not relevant:
+            continue
+        payload = _subagent_payload(row.get("payload_json"))
+        if payload is None:
+            for parent in relevant:
+                add(parent, "subagent_state_unreadable")
+            continue
+        execution = payload.get("execution") if isinstance(payload.get("execution"), dict) else {}
+        delivery = payload.get("delivery") if isinstance(payload.get("delivery"), dict) else {}
+        status = str(execution.get("status") or "").lower()
+        ended = numeric(execution.get("endedAt"))
+        created = numeric(row.get("created_at")) or numeric(payload.get("createdAt"))
+        expects = payload.get("expectsCompletionMessage") is not False and payload.get("suppressCompletionDelivery") is not True
+        dstatus = str(delivery.get("status") or "").lower()
+        for parent in relevant:
+            if status not in SUBAGENT_TERMINAL_EXEC or (not status and ended is None):
+                add(parent, f"subagent_running({status or 'unknown'})")
+                continue
+            recent_marks = [ended, numeric(delivery.get("deliveredAt")), numeric(delivery.get("announcedAt")),
+                            numeric((payload.get("completion") or {}).get("capturedAt")) if isinstance(payload.get("completion"), dict) else None]
+            recent = [m for m in recent_marks if m is not None and 0 <= now_ms - m < grace_ms]
+            if recent:
+                age = (now_ms - max(recent)) // 1000
+                add(parent, f"subagent_recent({age}s)")
+            if expects and dstatus and dstatus not in SUBAGENT_SETTLED_DELIVERY:
+                ref = ended or created
+                deadline = numeric(delivery.get("deadlineAt"))
+                fresh = ref is not None and 0 <= now_ms - ref < pending_max_ms
+                if fresh or (deadline is not None and deadline > now_ms and ref is not None and now_ms - ref < 6 * 3600 * 1000):
+                    add(parent, f"subagent_delivery_{dstatus}")
+    # Nested subagents: a grandchild still running keeps the top parent guarded too.
+    for row in runs:
+        payload = _subagent_payload(row.get("payload_json")) or {}
+        execution = payload.get("execution") if isinstance(payload.get("execution"), dict) else {}
+        status = str(execution.get("status") or "").lower()
+        if status in SUBAGENT_TERMINAL_EXEC and status:
+            continue
+        parents = {row.get("requester_session_key"), row.get("controller_session_key")} - {None}
+        frontier = list(parents)
+        seen = set(frontier)
+        while frontier:
+            current = frontier.pop()
+            for ancestor in child_to_parents.get(current, ()):
+                if ancestor not in seen:
+                    seen.add(ancestor)
+                    frontier.append(ancestor)
+                    add(ancestor, "subagent_running(nested)")
+    for row in tasks:
+        status = str(row.get("status") or "").lower()
+        if status in TASK_TERMINAL:
+            ended = numeric(row.get("ended_at"))
+            if ended is None or not (0 <= now_ms - ended < grace_ms) or str(row.get("runtime") or "") != "subagent":
+                continue
+            reason = f"task_recent({(now_ms - ended) // 1000}s)"
+        else:
+            reason = f"task_running({status or 'unknown'})"
+        for parent in {row.get("requester_session_key"), row.get("owner_key")} - {None}:
+            add(parent, reason)
+    for child in node_children or []:
+        status = str(child.get("status") or "").lower()
+        parents = {child.get("parent_session_key"), child.get("spawned_by")} - {None}
+        if status in {"running", "queued", "pending", "starting"}:
+            for parent in parents:
+                add(parent, f"child_session_{status}")
+        else:
+            marks = [numeric(child.get("updated_at")), numeric(child.get("last_activity_at"))]
+            recent = [m for m in marks if m is not None and 0 <= now_ms - m < grace_ms]
+            if recent:
+                for parent in parents:
+                    add(parent, f"child_session_recent({(now_ms - max(recent)) // 1000}s)")
+    for parent, reasons in result.items():
+        seen_kinds = set()
+        compact = []
+        for reason in reasons:
+            kind = reason.split("(", 1)[0]
+            if kind in seen_kinds and "(" in reason:
+                continue
+            seen_kinds.add(kind)
+            compact.append(reason)
+        result[parent] = compact
+    return result, True
+
+
 def probe_busy(args, keys):
-    """Map session key -> {pending_inputs, ingress_unsettled}; None when the probe is disabled or unavailable."""
+    """Map session key -> {pending_inputs, ingress_unsettled, guard:[...]}; None when disabled or unavailable.
+
+    Reads state/openclaw.sqlite with the container Python. If that Python's sqlite3 cannot open
+    openclaw-agent.sqlite (old SQLite + '->>' generated columns), pending inputs and child session_nodes are read
+    read-only through the container's Node (node:sqlite). Subagent/task state comes from state/openclaw.sqlite.
+    """
     if getattr(args, "no_busy_probe", False) or not keys:
         return None
-    data = container_db(args, {"mode": "probe", "keys": list(keys)})
+    keys = list(keys)
+    data = container_db(args, {"mode": "probe", "keys": keys})
     sessions = data.get("sessions") if data else None
-    return sessions if isinstance(sessions, dict) else None
+    if not isinstance(sessions, dict):
+        return None
+    sessions = {k: dict(v) for k, v in sessions.items() if isinstance(v, dict)}
+    node_children = None
+    notes = []
+    if data.get("agent_db") != "python":
+        node = node_agent_query(args, keys)
+        if node is None:
+            notes.append("agent_db_unreadable")
+        else:
+            notes.append("agent_db_via_node")
+            pending = node.get("pending") if isinstance(node.get("pending"), dict) else {}
+            for key in keys:
+                if key in sessions and key in pending:
+                    sessions[key]["pending_inputs"] = pending[key]
+            if isinstance(node.get("children"), list):
+                node_children = [c for c in node["children"] if isinstance(c, dict)]
+    guard, guard_ok = subagent_guard(args, keys, node_children)
+    if not guard_ok:
+        notes.append("subagent_probe_unavailable")
+    for key in keys:
+        info = sessions.setdefault(key, {})
+        info["guard"] = list(guard.get(key, []))
+        if not guard_ok:
+            info["guard"].append("subagent_probe_unavailable")
+        if "agent_db_unreadable" in notes:
+            info["guard"].append("pending_inputs_unknown")
+    probe_busy.last_notes = notes
+    return sessions
 
 
-def busy_reasons(session, probe):
+probe_busy.last_notes = []
+
+
+def busy_reasons(session, probe, args=None, now_ms=None):
     reasons = []
     if active(session) or session.get("hasActiveRun") is True or session.get("activeRunIds"):
         reasons.append("active_run")
+    if session.get("hasActiveSubagentRun") is True or str(session.get("subagentRunState") or "").lower() in ACTIVE_SUBAGENT_RUN_STATES:
+        reasons.append("active_subagent")
+    grace = getattr(args, "recent_activity_grace_seconds", 120) if args is not None else 120
+    if grace and grace > 0:
+        now_ms = now_ms if now_ms is not None else int(time.time() * 1000)
+        stamps = [numeric(session.get(field)) for field in ("updatedAt", "lastActivityAt", "lastInteractionAt")]
+        stamps = [v for v in stamps if v is not None]
+        if stamps:
+            age = (now_ms - max(stamps)) // 1000
+            if age < grace:
+                reasons.append(f"recent_activity({max(age, 0)}s<{grace}s)")
     info = (probe or {}).get(session.get("key")) or {}
     if numeric(info.get("pending_inputs")):
         reasons.append(f"pending_inputs={numeric(info.get('pending_inputs'))}")
     if numeric(info.get("ingress_unsettled")):
         reasons.append(f"ingress_unsettled={numeric(info.get('ingress_unsettled'))}")
+    for reason in info.get("guard") or []:
+        reasons.append(str(reason))
     return reasons
 
 
@@ -721,6 +1016,8 @@ def rotate(args):
     probe = probe_busy(args, [s["key"] for s in candidates])
     if candidates and probe is None and not getattr(args, "no_busy_probe", False):
         print("busy_probe=unavailable fallback=gateway_api_signals")
+    elif candidates and getattr(probe_busy, "last_notes", None):
+        print("busy_probe_notes=" + ",".join(probe_busy.last_notes))
     deferrals = load_deferrals(args)
     candidate_labels = {label(s["key"]) for s in candidates}
     deferrals = {k: v for k, v in deferrals.items() if k in candidate_labels}
@@ -736,13 +1033,13 @@ def rotate(args):
         tag = label(key)
         forced = is_force_candidate(session, args)
         mode = "force" if forced else "idle"
-        reasons = busy_reasons(session, probe)
+        reasons = busy_reasons(session, probe, args, now_ms)
         if reasons:
             deferred_count += 1
             first = numeric(deferrals.get(tag)) or now_ms
             deferrals[tag] = first
             waited = max(0, (now_ms - first) // 1000)
-            print(f"defer session={tag} mode={mode} tokens={numeric(session.get('totalTokens'))} reason={','.join(reasons)} deferred_for={waited}s")
+            print(f"defer session={tag} mode={mode} tokens={numeric(session.get('totalTokens'))} reason=SKIP:{','.join(reasons)} deferred_for={waited}s")
             if forced and waited >= max_deferral:
                 print(f"force_deferral_exceeded session={tag} deferred_for={waited}s limit={max_deferral}s action=still_deferred")
             continue
@@ -757,11 +1054,11 @@ def rotate(args):
         if current is None or current.get("sessionId") != session["sessionId"] or not candidate(current, args, int(time.time() * 1000)):
             print(f"skip=recheck session={tag}")
             continue
-        late = busy_reasons(current, probe_busy(args, [key]))
+        late = busy_reasons(current, probe_busy(args, [key]), args)
         if late:
             deferred_count += 1
             deferrals.setdefault(tag, now_ms)
-            print(f"defer session={tag} mode={mode} reason={','.join(late)} stage=pre_reset")
+            print(f"defer session={tag} mode={mode} reason=SKIP:{','.join(late)} stage=pre_reset")
             continue
         rpc_started_ms = int(time.time() * 1000)
         response = run_rpc(args, "sessions.reset", {"key": key, "agentId": args.agent, "expectedSessionId": current["sessionId"]})
