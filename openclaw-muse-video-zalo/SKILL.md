@@ -73,3 +73,12 @@ Các quy tắc này đã được kiểm chứng trên bot Zalo Personal ngày 2
 - Bắt buộc không in, nhắc lại hoặc tự suy đoán bất kỳ số tiền, giá, báo giá hay nội dung ước tính chi phí nào trong kịch bản nháp, tin nhắn xin duyệt, thông báo trạng thái hoặc kết quả tạo video.
 - Nếu người dùng đã cung cấp một mức chi phí, không đưa mức đó vào câu trả lời. Chỉ xác nhận nội dung đã được duyệt hoặc yêu cầu người dùng duyệt kịch bản, không hiển thị con số chi phí.
 - Có thể dùng thông tin báo giá nội bộ khi workflow cần kiểm tra, nhưng tuyệt đối không đưa thông tin đó ra output.
+
+## Tạo video theo video mẫu và thay khuôn mặt
+
+Gói `muse-face-video/` đi kèm hỗ trợ hai luồng mới:
+
+- Video mẫu + ảnh tham chiếu qua API Muse native bằng `muse-face-video/scripts/muse_video_client.py`.
+- Thay khuôn mặt theo video mẫu bằng `muse-face-video/scripts/muse_face_video_client.py`, có thể giữ audio gốc bằng `--audio-original` hoặc để Muse đề xuất lời thoại.
+
+Video mẫu cục bộ chỉ được upload qua `MUSE_VIDEO_HOST_URL` HTTPS công khai. Không dùng localhost, cloudflared hoặc URL nội bộ. Luôn kiểm tra MP4 hợp lệ trước khi gửi qua Zalo và xác minh biên nhận media theo quy tắc ở trên.
