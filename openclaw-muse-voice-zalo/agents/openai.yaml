@@ -1,0 +1,4 @@
+interface:
+  display_name: "Muse Voice Zalo"
+  short_description: "Cập nhật giọng giongai.cloud riêng cho Muse trên Zalo"
+  default_prompt: "Dùng $openclaw-muse-voice-zalo khi khách yêu cầu cập nhật API key hoặc giọng đọc Muse trên Zalo."

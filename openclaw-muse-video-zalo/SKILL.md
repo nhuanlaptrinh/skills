@@ -86,7 +86,7 @@ Video mẫu cục bộ chỉ được upload qua `MUSE_VIDEO_HOST_URL` HTTPS cô
 
 ## Giọng nói giongai.cloud cho video Muse
 
-Khi video có lời thoại, tạo MP3 trước bằng `muse-face-video/scripts/giongai_tts_client.py`, sau đó truyền MP3 hoặc URL HTTPS vào Muse qua `reference_audios`. Skill gọi proxy TTS trung tâm qua `MUSE_TTS_PROXY_URL`; credential giongai chỉ lưu server-side trên proxy, không ghi key vào skill, log hoặc prompt.
+Khi video có lời thoại, tạo MP3 trước bằng `muse-face-video/scripts/giongai_tts_client.py`, sau đó truyền MP3 hoặc URL HTTPS vào Muse qua `reference_audios`. API key chỉ được đọc từ biến môi trường `GIONGAI_API_KEY` (dự phòng `XI_API_KEY`). Không ghi key vào skill, log hoặc prompt.
 
 - Giọng nam mặc định dùng ID đã cấu hình trong client.
 - Giọng nữ mặc định dùng ID đã cấu hình trong client.
@@ -109,10 +109,3 @@ Với mọi video có lời thoại, trước khi gọi TTS hoặc tạo task Mu
 Mẫu hỏi bằng tiếng Việt:
 
 > Anh muốn video dùng giọng nam hay giọng nữ?
-
-
-## Credential TTS mặc định
-
-`MUSE_TTS_PROXY_URL` là endpoint mặc định dùng chung cho mọi khách hàng. Proxy giữ credential giongai server-side; skill không hỏi khách hàng API key và luôn ưu tiên tạo audio qua proxy với voice nam/nữ đã chọn.
-
-Nếu credential thiếu, hết hạn hoặc giongai.cloud hết quota, tự động chuyển sang Muse tự tạo giọng bằng `generate_audio=true` và tiếp tục với kịch bản đã duyệt. Ghi rõ trong trạng thái rằng audio giongai.cloud không khả dụng và Muse đang tự tạo giọng. Không tạo lại kịch bản và không tạo task thứ hai nếu Muse đã được gọi.

@@ -73,13 +73,13 @@ Theo dõi task bằng `status`, tải MP4 khi `succeeded`, rồi gửi đúng t�
 
 ## TTS giongai.cloud cho video Muse
 
-Khi video có lời thoại, tạo MP3 trước bằng `giongai_tts_client.py`, sau đó truyền audio qua `reference_audios` khi tạo task Muse. Skill mặc định gọi proxy TTS trung tâm qua `MUSE_TTS_PROXY_URL` (mặc định `https://voice.emtroly.online/v1/muse-tts`); không cần phát key giongai cho khách hàng.
+Khi video có lời thoại, tạo MP3 trước bằng `giongai_tts_client.py`, sau đó truyền audio qua `reference_audios` khi tạo task Muse. API key chỉ đọc từ biến môi trường `GIONGAI_API_KEY` hoặc `XI_API_KEY`.
 
 ```bash
 python3 scripts/giongai_tts_client.py --text "..." --gender female --output /tmp/muse-voice.mp3
 ```
 
-Proxy trung tâm gọi API bất đồng bộ của giongai.cloud, poll đến khi hoàn tất và trả MP3 trực tiếp cho skill. Không ghi API key vào skill, log, prompt hoặc tin nhắn.
+Client dùng API bất đồng bộ của `https://api.giongai.cloud`, poll đến khi hoàn tất và tải `result.audio_url`. Không ghi API key vào skill, log, prompt hoặc tin nhắn.
 
 
 ## Bắt buộc chọn giọng đọc trước khi tạo video
@@ -95,10 +95,3 @@ Với mọi video có lời thoại, trước khi gọi TTS hoặc tạo task Mu
 Mẫu hỏi bằng tiếng Việt:
 
 > Anh muốn video dùng giọng nam hay giọng nữ?
-
-
-## Credential TTS mặc định
-
-`MUSE_TTS_PROXY_URL` là endpoint mặc định dùng chung cho mọi khách hàng. Proxy giữ credential giongai server-side; skill không hỏi khách hàng API key và luôn ưu tiên tạo audio qua proxy với voice nam/nữ đã chọn.
-
-Nếu credential thiếu, hết hạn hoặc giongai.cloud hết quota, tự động chuyển sang Muse tự tạo giọng bằng `generate_audio=true` và tiếp tục với kịch bản đã duyệt. Ghi rõ trong trạng thái rằng audio giongai.cloud không khả dụng và Muse đang tự tạo giọng. Không tạo lại kịch bản và không tạo task thứ hai nếu Muse đã được gọi.
