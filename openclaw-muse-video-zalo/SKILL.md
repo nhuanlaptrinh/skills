@@ -82,3 +82,15 @@ Gói `muse-face-video/` đi kèm hỗ trợ hai luồng mới:
 - Thay khuôn mặt theo video mẫu bằng `muse-face-video/scripts/muse_face_video_client.py`, có thể giữ audio gốc bằng `--audio-original` hoặc để Muse đề xuất lời thoại.
 
 Video mẫu cục bộ chỉ được upload qua `MUSE_VIDEO_HOST_URL` HTTPS công khai. Không dùng localhost, cloudflared hoặc URL nội bộ. Luôn kiểm tra MP4 hợp lệ trước khi gửi qua Zalo và xác minh biên nhận media theo quy tắc ở trên.
+
+
+## Giọng nói giongai.cloud cho video Muse
+
+Khi video có lời thoại, tạo MP3 trước bằng `muse-face-video/scripts/giongai_tts_client.py`, sau đó truyền MP3 hoặc URL HTTPS vào Muse qua `reference_audios`. API key chỉ được đọc từ biến môi trường `GIONGAI_API_KEY` (dự phòng `XI_API_KEY`). Không ghi key vào skill, log hoặc prompt.
+
+- Giọng nam mặc định dùng ID đã cấu hình trong client.
+- Giọng nữ mặc định dùng ID đã cấu hình trong client.
+- Ngôn ngữ mặc định là `vi`, model `eleven_v3`.
+- Client gọi API bất đồng bộ, theo dõi `/v1/history/{task_id}`, rồi tải `result.audio_url`.
+- Chỉ tiếp tục tạo task Muse khi TTS hoàn tất và file MP3 hợp lệ.
+- Không hiển thị chi phí hoặc API key trong tin nhắn Telegram/Zalo.

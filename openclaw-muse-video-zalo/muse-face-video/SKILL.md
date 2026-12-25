@@ -29,3 +29,13 @@ Hai chế độ nội dung:
 
 1. **Giữ nguyên audio:** video mẫu + ảnh mặt + `reference_audios`; không viết lời thoại mới.
 2. **AI đề xuất lời thoại:** video mẫu + ảnh mặt, không có `reference_audios`; AI phân tích các khung hình và đề xuất kịch bản trước khi tạo video.
+
+## TTS giongai.cloud
+
+Tạo audio lời thoại trước khi gọi Muse:
+
+```bash
+python3 scripts/giongai_tts_client.py --text "..." --gender female --output /tmp/muse-voice.mp3
+```
+
+Client dùng `GIONGAI_API_KEY`, gọi `POST /v1/text-to-speech/{voice_id}`, poll `GET /v1/history/{task_id}` và chỉ trả thành công khi có MP3 hoàn tất. Khi tạo task Muse, truyền audio này qua `reference_audios` để giữ giọng đã chọn.
