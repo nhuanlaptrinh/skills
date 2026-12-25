@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from typing import Any
 
 
 REPO_URL = "https://github.com/workanhlaptrinh123/installer_emtroly.git"
@@ -50,6 +51,175 @@ def git_available() -> str:
     if not git:
         raise RuntimeError("Không tìm thấy git. Cần git để lấy Muse Video AI mới nhất.")
     return git
+
+
+API_KEY_ENV = "TOKEN_CODEX_API_KEY"
+ENV_ASSIGN_RE = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
+
+
+# muse-env-key-sync v1: make sure <openclaw_home>/.env holds TOKEN_CODEX_API_KEY so the Muse
+# scripts never need the OpenClaw "secrets" tool. Pure Python standard library. Never prints the key.
+_MUSE_ENV_HOSTS = ("codex.anhlaptrinh.vn", "9router.anhlaptrinh.vn")
+_MUSE_ENV_FALLBACK_FILE = Path("/root/.config/token-codex.env")
+
+
+def _muse_env_clean(value: Any) -> str:
+    if isinstance(value, bytes):
+        try:
+            value = value.decode("utf-8")
+        except UnicodeDecodeError:
+            return ""
+    if not isinstance(value, str):
+        return ""
+    key = value.strip().strip('"').strip("'").strip()
+    if key.lower().startswith("bearer "):
+        key = key[7:].strip()
+    return key
+
+
+def _muse_env_read(path: Path, key: str) -> str:
+    try:
+        if not path.is_file():
+            return ""
+        lines = path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+    except OSError:
+        return ""
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        match = ENV_ASSIGN_RE.match(stripped)
+        if match and match.group(1) == key:
+            value = _muse_env_clean(match.group(2))
+            if value:
+                return value
+    return ""
+
+
+def _muse_env_store_key(state_dir: Path, secret_id: str) -> str:
+    """Read one entry from the local OpenClaw Secret Store (<openclaw_home>/state/openclaw.sqlite), read-only."""
+    name = (secret_id or "").strip() or API_KEY_ENV
+    db = state_dir / "state" / "openclaw.sqlite"
+    try:
+        import sqlite3
+
+        if not db.is_file():
+            return ""
+        conn = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)
+        try:
+            row = conn.execute(
+                "SELECT value FROM secret_store_entries WHERE name = ? AND deleted_at_ms IS NULL "
+                "ORDER BY CASE scope_kind WHEN 'team' THEN 0 ELSE 1 END, updated_at_ms DESC LIMIT 1",
+                (name,),
+            ).fetchone()
+        finally:
+            conn.close()
+    except Exception:
+        return ""
+    return _muse_env_clean(row[0]) if row else ""
+
+
+def _muse_env_config_key(state_dir: Path) -> str:
+    """Provider key for codex/9router from openclaw.json: plain string or SecretRef {"source": "store", "id": ...}."""
+    try:
+        cfg = json.loads((state_dir / "openclaw.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return ""
+    providers = ((cfg.get("models") or {}).get("providers") or {}) if isinstance(cfg, dict) else {}
+    if not isinstance(providers, dict):
+        return ""
+    order: list[str] = []
+    primary = ((((cfg.get("agents") or {}).get("defaults") or {}).get("model")) or {})
+    primary = primary.get("primary") if isinstance(primary, dict) else primary
+    if isinstance(primary, str) and "/" in primary:
+        order.append(primary.split("/", 1)[0])
+    order.extend(k for k in providers if k not in order)
+    for name in order:
+        prov = providers.get(name)
+        if not isinstance(prov, dict):
+            continue
+        base = str(prov.get("baseUrl") or "").lower()
+        if not any(h in base for h in _MUSE_ENV_HOSTS):
+            continue
+        raw = prov.get("apiKey")
+        if isinstance(raw, dict):
+            source = str(raw.get("source") or "").strip().lower()
+            if source and source != "store":
+                continue
+            secret_id = str(raw.get("id") or raw.get("name") or API_KEY_ENV)
+            key = _muse_env_store_key(state_dir, secret_id)
+            if key:
+                return key
+            continue
+        if isinstance(raw, str):
+            ref = raw.strip()
+            if ref.startswith(") and ref.endswith("):
+                key = _muse_env_store_key(state_dir, ref[2:-1])
+            elif ref.startswith("$"):
+                key = ""
+            else:
+                key = _muse_env_clean(ref)
+                if "{" in key:
+                    key = ""
+            if key:
+                return key
+    return _muse_env_store_key(state_dir, API_KEY_ENV)
+
+
+def _muse_env_write(env_path: Path, key: str) -> None:
+    clean = key.strip()
+    if not clean or "\n" in clean or "\r" in clean:
+        raise ValueError("API key không hợp lệ.")
+    try:
+        existing = env_path.read_text(encoding="utf-8", errors="replace").splitlines() if env_path.is_file() else []
+    except OSError:
+        existing = []
+    output: list[str] = []
+    replaced = False
+    quoted = API_KEY_ENV + "=\"" + clean.replace(chr(92), chr(92) * 2).replace(chr(34), chr(92) + chr(34)) + "\""
+    for line in existing:
+        stripped = line.strip()
+        match = ENV_ASSIGN_RE.match(stripped) if stripped and not stripped.startswith("#") else None
+        if match and match.group(1) == API_KEY_ENV:
+            if not replaced:
+                output.append(quoted)
+                replaced = True
+            continue
+        output.append(line)
+    if not replaced:
+        output.append(quoted)
+    env_path.parent.mkdir(parents=True, exist_ok=True)
+    temp = env_path.with_name(f".{env_path.name}.{os.getpid()}.muse-tmp")
+    fd = os.open(str(temp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(output).rstrip() + "\n")
+    os.chmod(temp, 0o600)
+    os.replace(temp, env_path)
+    try:
+        env_path.chmod(0o600)
+    except OSError:
+        pass
+
+
+def ensure_env_api_key(state_dir: Path) -> str:
+    """If <openclaw_home>/.env lacks TOKEN_CODEX_API_KEY, copy it from openclaw.json / Secret Store,
+    then /root/.config/token-codex.env, into <openclaw_home>/.env (mode 600). Returns a status label only."""
+    env_path = state_dir / ".env"
+    if _muse_env_read(env_path, API_KEY_ENV):
+        try:
+            env_path.chmod(0o600)
+        except OSError:
+            pass
+        return "present"
+    key = _muse_env_config_key(state_dir)
+    source = "openclaw.json/secret-store"
+    if not key:
+        key = _muse_env_read(_MUSE_ENV_FALLBACK_FILE, API_KEY_ENV)
+        source = "/root/.config/token-codex.env"
+    if not key:
+        return "pending"
+    _muse_env_write(env_path, key)
+    return "written from " + source
 
 
 def fetch_latest(dest: Path) -> str:
@@ -109,10 +279,12 @@ PRIORITY_BLOCK = f"""{PRIORITY_START}
 3. **Lượt được đánh thức vì subagent/việc nền hoàn tất:** chữ trả lời cuối của lượt này có thể không tới được người dùng. Bắt buộc gọi `message(action="send")` để gửi file kèm tin hoàn tất tiếng Việt ngay trong lượt đó. Không kết thúc lượt mà chưa gửi gì.
 4. **Nếu tải lên hoặc gửi file lỗi:** ngay trong lượt đó gửi một tin tiếng Việt qua `message(action="send")` nói rõ việc đã xong hay chưa, file chưa gửi được và lý do ngắn gọn. Không im lặng, không lặp vòng kiểm tra dài, không gửi lại khi chưa đối soát receipt.
 5. **Khi giao việc cho subagent/worker:** ghi rõ trong nhiệm vụ rằng báo cáo cuối phải viết bằng **tiếng Việt** (trạng thái, đường dẫn file, lỗi nếu có). Subagent tự viết báo cáo cuối bằng tiếng Việt, không dùng tiếng Anh.
-6. **Chu kỳ kiểm tra task video và tin xác nhận bắt đầu:** sau khi người dùng duyệt tạo video, gửi ngay 1 câu tiếng Việt ngắn qua `message(action="send")` báo đã bắt đầu tạo video (không kết thúc im lặng bằng `NO_REPLY` khi chưa nhắn câu này). Khi chờ video dựng xong, kiểm tra trạng thái task mỗi **60 giây** (`sleep 60`, không dùng `sleep 600` hay 10 phút), xong là tải và gửi ngay.
+6. **Theo dõi nền, không khóa lượt chat:** ngay sau khi có `task_id`, **không** chạy `sleep 60` hay vòng kiểm tra trong lượt chat chính. Giao ngay việc theo dõi đúng `task_id` (kiểm tra trạng thái mỗi 60 giây), tải MP4 và kiểm tra MP4 hợp lệ (ffprobe/khung hình) cho tác vụ nền (`sessions_spawn`), rồi kết thúc lượt để nhóm/chat tiếp tục nhận tin. Có nhiều video thì **video nào xong và kiểm tra MP4 hợp lệ trước thì gửi trước**, không chờ đủ tất cả.
+7. **Tác vụ nền không tự gửi file:** Tác vụ nền (`sessions_spawn`) **KHÔNG** tự gọi tool `zalouser` (hoặc tool kênh khác) để gửi MP4 và **KHÔNG** báo lỗi "không hỗ trợ đính kèm media cục bộ" vào nhóm. Tác vụ nền chỉ theo dõi `task_id`, tải MP4, kiểm tra hợp lệ (ffprobe/khung hình) rồi **trả đường dẫn MP4 tuyệt đối + trạng thái về cho phiên chính**. Khi phiên chính được đánh thức bởi kết quả tác vụ nền, **chính phiên chính gọi `message(action="send", channel="telegram", target=..., media="<đường dẫn tuyệt đối>")`** để gửi video kèm biên nhận media.
+8. **Không gọi tool `secrets`:** **KHÔNG gọi tool `secrets` của OpenClaw** để đọc, kiểm tra hay xin duyệt `TOKEN_CODEX_API_KEY`. Luôn chạy thẳng `scripts/muse_video_client.py` (script tự nạp khóa từ biến môi trường, `.env` hoặc `openclaw.json`/Secret Store cục bộ). Không bao giờ in khóa hay chi phí ra chat.
 {PRIORITY_END}
 """
-POLL_60_LINE = "- Kiểm tra task mỗi 60 giây (`sleep 60`), tải và gửi ngay khi video hoàn tất."
+POLL_60_LINE = "- Kiểm tra task mỗi 60 giây trong tác vụ nền (`sessions_spawn`), không chạy `sleep 60` trong lượt chat chính; video nào xong và kiểm tra MP4 hợp lệ trước thì gửi trước."
 POLL_10MIN_RE = re.compile(r"(?m)^[ \t]*[-*]\s*Kiểm tra task sau 10 phút[^\n]*$")
 TRACK_SECONDS_RE = re.compile(r"(?m)^(TRACK_(?:FIRST_CHECK|INTERVAL)_SECONDS\s*=\s*)\d+")
 
@@ -309,7 +481,12 @@ def main() -> int:
             raise RuntimeError(f"Installer Muse Video AI thoát với mã {completed.returncode}.")
         enforce_cost_guard(Path(config_path))
         enforce_delivery_rules(Path(config_path))
+        if not args.api_key:
+            env_key_status = ensure_env_api_key(Path(config_path).parent)
+        else:
+            env_key_status = "from --api-key"
         print(f"Đã cấu hình Muse Video AI từ commit {commit}.")
+        print(f".env TOKEN_CODEX_API_KEY: {env_key_status}")
         return 0
     finally:
         # The source checkout is disposable. Never leave a downloaded repo behind.

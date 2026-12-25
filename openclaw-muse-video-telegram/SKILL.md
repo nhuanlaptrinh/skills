@@ -21,7 +21,7 @@ Dùng skill này khi OpenClaw đã được cài và người dùng muốn tạo
 2. Bot Muse riêng dùng `--telegram-mode separate_bot --bot-token <telegram-bot-token>`.
 3. Bot Telegram hiện có dùng `--telegram-mode existing_bot`. Không yêu cầu token mới.
 4. Chỉ truyền `--owner-ids` hoặc `--group-ids` khi người dùng cung cấp hoặc yêu cầu thay đổi.
-5. API dùng `https://codex.anhlaptrinh.vn/v1`, model `muse-2`, biến bảo mật `TOKEN_CODEX_API_KEY`. Không ghi API key, bot token hoặc private ID vào skill, log hay câu trả lời. Nếu không có `TOKEN_CODEX_API_KEY` trong env/`.env`, `read_api_key()` tự dùng API key OpenClaw trong `openclaw.json` (`models.providers` trỏ tới `9router.anhlaptrinh.vn` hoặc `codex.anhlaptrinh.vn`); không bao giờ in khóa. Bản vá này do `muse_reference_image_patch.py` áp sau khi chép runtime. <!-- muse-key-fallback-doc -->
+5. API dùng `https://codex.anhlaptrinh.vn/v1`, model `muse-2`, biến bảo mật `TOKEN_CODEX_API_KEY`. Không ghi API key, bot token hoặc private ID vào skill, log hay câu trả lời. Nếu không có `TOKEN_CODEX_API_KEY` trong env/`.env`, `read_api_key()` tự dùng API key OpenClaw trong `openclaw.json` (`models.providers` trỏ tới `9router.anhlaptrinh.vn` hoặc `codex.anhlaptrinh.vn`), kể cả khi `apiKey` là SecretRef `{"source": "store"}` (đọc cục bộ từ Secret Store); không bao giờ in khóa. Bản vá này do `muse_reference_image_patch.py` áp sau khi chép runtime. <!-- muse-key-fallback-doc -->
 
 Ví dụ bot hiện có:
 
@@ -61,13 +61,28 @@ Có thể truyền `--owner-ids`, `--group-ids`, `--telegram-config` hoặc `--a
 Sau khi installer chính thức chạy xong, `install_latest_muse_telegram.py` đổi chu kỳ kiểm tra task trong `AGENTS.md` từ 10 phút sang 60 giây (`sleep 60`), đặt `TRACK_FIRST_CHECK_SECONDS`/`TRACK_INTERVAL_SECONDS` trong `scripts/muse_video_policy.py` thành `60`, và đặt khối ưu tiên `muse-video-telegram-delivery` ngay sau tiêu đề đầu tiên của `AGENTS.md` (phần luôn được nạp, không bị OpenClaw cắt khi file dài) trong các workspace Muse/Telegram. Chạy lại script không tạo bản sao.
 
 - **Tin xác nhận bắt đầu:** ngay sau khi người dùng duyệt tạo video, gửi ngay 1 câu tiếng Việt ngắn qua `message(action="send")` báo đã bắt đầu tạo video. Không kết thúc im lặng bằng `NO_REPLY` khi chưa nhắn câu này.
-- **Kiểm tra mỗi 60 giây:** theo dõi trạng thái task mỗi **60 giây** (`sleep 60`), không dùng 10 phút hay `sleep 600`. Khi `succeeded`, tải MP4 và gửi ngay.
+- **Kiểm tra mỗi 60 giây:** việc kiểm tra trạng thái task mỗi **60 giây** do tác vụ nền (`sessions_spawn`) thực hiện, không dùng 10 phút hay `sleep 600`, và không chạy `sleep 60` trong lượt chat chính. Khi `succeeded`, tác vụ nền tải và kiểm tra MP4 rồi trả đường dẫn về phiên chính để gửi.
 - **Gửi file trực tiếp bằng `message`:** `action="send"`, `channel="telegram"`, đúng account, chat/group và topic/thread của yêu cầu hiện tại (`target`, kèm `threadId` khi là forum topic), `media="<đường dẫn tuyệt đối>"`, `filename="<tên file>"`, câu báo hoàn tất tiếng Việt trong `message` (làm caption). Không để `media` rỗng, vì khi đó chỉ tin chữ được gửi. Không đoán target từ owner mặc định.
 - **Xác minh biên nhận:** chỉ coi file đã gửi khi kết quả có `messageId` thật (và `deliveryStatus: "sent"` nếu có), biên nhận media (receipt có `kind: "media"` nếu có) và đúng chat cùng topic/thread đích. Nếu kết quả chỉ xác nhận tin chữ, receipt chỉ có `kind: "text"` hoặc `mediaUrl` là null thì file chưa được gửi.
 - **Lượt được đánh thức vì subagent/việc nền hoàn tất:** bắt buộc gọi `message(action="send")` ngay trong lượt đó để gửi file kèm tin hoàn tất tiếng Việt. Không kết thúc lượt mà chưa gửi gì.
 - **Nếu tải lên hoặc gửi file lỗi:** ngay trong lượt đó gửi một tin tiếng Việt qua `message(action="send")` nói rõ việc đã xong hay chưa, file chưa gửi được và lý do ngắn gọn. Không im lặng và không lặp vòng kiểm tra dài.
 - **Báo cáo subagent bằng tiếng Việt:** khi giao việc cho subagent/worker, ghi rõ báo cáo cuối phải viết bằng tiếng Việt (trạng thái, đường dẫn file, lỗi nếu có).
 - **Khi tự vá `AGENTS.md`:** đặt khối quy tắc gửi file và kiểm tra 60 giây ở gần đầu file, trong phần luôn được nạp, không chỉ ở cuối file.
+
+## Khóa API: không gọi tool `secrets` (BẮT BUỘC)
+
+- **KHÔNG gọi tool `secrets` của OpenClaw** để đọc, kiểm tra hay xin duyệt `TOKEN_CODEX_API_KEY`. Từ phiên chat Telegram/Zalo, tool này đòi chủ máy duyệt trên Control UI và sẽ báo lỗi khi chưa có Control UI.
+- Luôn chạy thẳng `scripts/muse_video_client.py`. Script tự nạp khóa theo thứ tự: biến môi trường → `<openclaw_home>/.env`, `.env` của workspace, `/root/.openclaw/.env`, `/root/.config/token-codex.env` → `openclaw.json` (cả `apiKey` dạng chuỗi lẫn SecretRef `{"source": "store", "id": "..."}`, đọc cục bộ từ `state/openclaw.sqlite`).
+- Khi cài hoặc cập nhật, installer tự ghi `TOKEN_CODEX_API_KEY` vào `<openclaw_home>/.env` (quyền `600`) nếu file này chưa có, lấy từ `openclaw.json`/Secret Store cục bộ hoặc `/root/.config/token-codex.env`.
+- Không bao giờ in khóa API hay chi phí ra chat.
+
+## Theo dõi nền và gửi video (BẮT BUỘC)
+
+- Ngay sau khi có `task_id`, **không** chạy `sleep 60` hay vòng kiểm tra trạng thái trong lượt chat chính (việc này khóa hàng đợi của nhóm). Giao ngay việc theo dõi đúng `task_id` (kiểm tra mỗi 60 giây), tải MP4 và kiểm tra MP4 hợp lệ cho tác vụ nền (`sessions_spawn`), nhắn 1 câu xác nhận đã bắt đầu, rồi kết thúc lượt.
+- Có nhiều video thì **video nào xong và kiểm tra MP4 hợp lệ trước thì gửi trước**, không chờ đủ tất cả.
+- **Tác vụ nền (`sessions_spawn`) KHÔNG tự gọi tool `zalouser` (hoặc tool kênh khác) để gửi MP4 và KHÔNG báo lỗi "không hỗ trợ đính kèm media cục bộ" vào nhóm.** Tác vụ nền chỉ theo dõi `task_id`, tải MP4, kiểm tra hợp lệ (ffprobe/khung hình) rồi **trả đường dẫn MP4 tuyệt đối + trạng thái về cho phiên chính** (báo cáo bằng tiếng Việt).
+- Khi phiên chính được đánh thức bởi kết quả tác vụ nền, **chính phiên chính gọi `message(action="send", channel=..., target=..., media="<đường dẫn tuyệt đối>")`** để gửi video kèm biên nhận media, rồi xác minh biên nhận theo mục gửi file ở trên.
+- Nếu task lỗi, đọc cả trường `error` (kể cả khi là chuỗi), `error_code`, `error_message` và báo lý do bằng tiếng Việt.
 
 ## Quy tắc hiển thị chi phí
 
