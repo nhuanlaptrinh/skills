@@ -115,4 +115,4 @@ Mẫu hỏi bằng tiếng Việt:
 
 `GIONGAI_API_KEY` là credential mặc định do mục cấu hình ứng dụng Muse Video AI cung cấp. Khi credential đã được cấu hình, mọi video có lời thoại phải ưu tiên tạo audio qua giongai.cloud với voice nam/nữ đã chọn, không hỏi lại API key trong cuộc trò chuyện và không yêu cầu người dùng nhập key vào prompt.
 
-Nếu credential thiếu, hết hạn hoặc giongai.cloud hết quota, phải báo `BLOCKED` và lý do. Không tự chuyển sang giọng Muse khi chưa được người dùng đồng ý, vì kết quả có thể khác voice đã chọn.
+Nếu credential thiếu, hết hạn hoặc giongai.cloud hết quota, tự động chuyển sang Muse tự tạo giọng bằng `generate_audio=true` và tiếp tục với kịch bản đã duyệt. Ghi rõ trong trạng thái rằng audio giongai.cloud không khả dụng và Muse đang tự tạo giọng. Không tạo lại kịch bản và không tạo task thứ hai nếu Muse đã được gọi.
