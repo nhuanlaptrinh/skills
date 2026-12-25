@@ -3,6 +3,7 @@
 API key is read only from GIONGAI_API_KEY or XI_API_KEY.
 """
 import argparse, json, os, sys, time, urllib.request, urllib.error
+from pathlib import Path
 
 BASE = "https://api.giongai.cloud"
 VOICES = {"male": "3VnrjnYrskPMDsapTr8X", "female": "pGapy9MNHCukzJtjavF0"}
@@ -28,8 +29,17 @@ def main():
     p.add_argument("--poll", type=int, default=3)
     p.add_argument("--timeout", type=int, default=300)
     a=p.parse_args()
+    # Load the skill-local .env without exposing it to Git or logs.
+    env_file = Path(__file__).resolve().parents[1] / ".env"
+    if env_file.exists():
+        for raw in env_file.read_text().splitlines():
+            line = raw.strip()
+            if line and not line.startswith("#") and "=" in line:
+                name, value = line.split("=", 1)
+                if name.strip() not in os.environ:
+                    os.environ[name.strip()] = value.strip().strip("\"'")
     key=os.getenv("GIONGAI_API_KEY") or os.getenv("XI_API_KEY")
-    if not key: raise SystemExit("BLOCKED: thiếu GIONGAI_API_KEY")
+    if not key: raise SystemExit("BLOCKED: thiếu GIONGAI_API_KEY trong skill-local .env hoặc môi trường")
     voice=a.voice_id or VOICES[a.gender]
     task=request("POST", f"/v1/text-to-speech/{voice}", key, {"text":a.text,"model_id":a.model_id,"provider":"elevenlabs","language_code":a.language_code,"voice_settings":{"stability":0.5,"speed":1.0}})
     task_id=task.get("id")
