@@ -71,27 +71,18 @@ python scripts/muse_video_client.py create \
 Theo dõi task bằng `status`, tải MP4 khi `succeeded`, rồi gửi đúng tệp về chat.
 
 
-## TTS giongai.cloud cho video Muse
+## Âm thanh mặc định: Muse tự tạo giọng, giongai chỉ khi được yêu cầu
 
-Khi video có lời thoại, tạo MP3 trước bằng `giongai_tts_client.py`, sau đó truyền audio qua `reference_audios` khi tạo task Muse. API key chỉ đọc từ biến môi trường `GIONGAI_API_KEY` hoặc `XI_API_KEY`.
+**Mặc định: KHÔNG cần dùng giongai và KHÔNG cần `GIONGAI_API_KEY`.** Khi tạo video mới, Muse tự tạo audio, giọng nói và lời thoại theo kịch bản đã duyệt (`generate_audio=true`). Khi thay mặt theo video mẫu có audio, giữ nguyên audio gốc như quy trình ở trên.
+
+- Không gọi `giongai_tts_client.py`, không dừng, không hoãn và không từ chối tạo video vì thiếu `GIONGAI_API_KEY` (kể cả khi báo `BLOCKED: thiếu GIONGAI_API_KEY`). Thiếu khóa này thì vẫn tạo video bằng Muse như bình thường.
+- Không bắt buộc hỏi giọng nam/nữ trước khi tạo video. Nếu người dùng chỉ chọn giọng nam/giọng nữ mà không nhắc giongai, mô tả giọng đó trong prompt/lời thoại và để Muse tự tạo giọng.
+- **Chỉ dùng giongai khi người dùng yêu cầu rõ ràng dùng giongai.** Chỉ khi đó mới tạo MP3 và truyền audio qua `reference_audios` khi tạo task Muse, và chỉ khi đó mới kiểm tra hoặc cấu hình khóa giongai (ưu tiên skill `openclaw-muse-voice` theo đúng kênh):
 
 ```bash
 python3 scripts/giongai_tts_client.py --text "..." --gender female --output /tmp/muse-voice.mp3
 ```
 
-Client dùng API bất đồng bộ của `https://api.giongai.cloud`, poll đến khi hoàn tất và tải `result.audio_url`. Không ghi API key vào skill, log, prompt hoặc tin nhắn.
-
-
-## Bắt buộc chọn giọng đọc trước khi tạo video
-
-Với mọi video có lời thoại, trước khi gọi TTS hoặc tạo task Muse, phải hỏi người dùng chọn **giọng nam** hoặc **giọng nữ**. Không tự chọn giọng mặc định khi người dùng chưa trả lời.
-
-- Nếu người dùng chọn nam, chạy TTS với `--gender male`.
-- Nếu người dùng chọn nữ, chạy TTS với `--gender female`.
-- Nếu người dùng đã nói rõ giới tính giọng trong yêu cầu ban đầu, dùng lựa chọn đó và không hỏi lại.
-- Chỉ sau khi nhận được lựa chọn hợp lệ mới tạo MP3 bằng `giongai_tts_client.py`, rồi truyền audio vào Muse qua `reference_audios`.
-- Nếu người dùng yêu cầu video không lời hoặc không có giọng đọc, không cần hỏi lựa chọn giọng.
-
-Mẫu hỏi bằng tiếng Việt:
-
-> Anh muốn video dùng giọng nam hay giọng nữ?
+- Khi người dùng đã yêu cầu rõ ràng dùng giongai, hỏi chọn giọng nếu chưa rõ: "Anh muốn video dùng giọng nam hay giọng nữ của giongai?"
+- Nếu người dùng yêu cầu bỏ qua giongai hoặc nói không cần giongai, tiếp tục tạo video bằng Muse ngay.
+- Không ghi API key vào skill, log, prompt hoặc tin nhắn.

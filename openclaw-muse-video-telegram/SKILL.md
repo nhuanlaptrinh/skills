@@ -12,7 +12,7 @@ Dùng skill này khi OpenClaw đã được cài và người dùng muốn tạo
 - Mỗi lần cài hoặc cập nhật phải chạy `scripts/install_latest_muse_telegram.py`.
 - Script clone branch mặc định hiện tại của `installer_emtroly` với độ sâu 1, ghi nhận commit mới nhất, kiểm tra `modules/beatapi-video-mcp`, rồi gọi installer chính thức từ chính commit đó.
 - Checkout chỉ là dữ liệu tạm. Script luôn dọn checkout sau khi chạy, kể cả khi installer lỗi.
-- Sau khi chép runtime, script chạy `scripts/muse_reference_image_patch.py` để thêm hỗ trợ ảnh tham chiếu (`--image`) vào `muse_video_client.py`, `muse_video_policy.py` và đặt khối quy tắc ảnh tham chiếu ở đầu `AGENTS.md`. Nhờ vậy bản runtime mới từ `installer_emtroly` không làm mất hỗ trợ ảnh tham chiếu. Chạy lại không tạo bản trùng.
+- Sau khi chép runtime, script chạy `scripts/muse_reference_image_patch.py` để thêm hỗ trợ ảnh tham chiếu (`--image`) vào `muse_video_client.py`, `muse_video_policy.py` và đặt khối quy tắc ảnh tham chiếu ở đầu `AGENTS.md`, đồng thời ghi khối quy tắc `cv86-muse-giongai-opt-in` (mặc định không dùng giongai, chỉ dùng khi người dùng yêu cầu rõ ràng) vào `AGENTS.md`. Script không cài hay cấu hình giongai. Nhờ vậy bản runtime mới từ `installer_emtroly` không làm mất hỗ trợ ảnh tham chiếu. Chạy lại không tạo bản trùng.
 - Không dùng bản Muse chép sẵn trong skill và không dựa vào commit cũ.
 
 ## Cấu hình Telegram
@@ -100,28 +100,18 @@ Gói `muse-face-video/` đi kèm hỗ trợ hai luồng mới:
 Video mẫu cục bộ chỉ được upload qua `MUSE_VIDEO_HOST_URL` HTTPS công khai. Không dùng localhost, cloudflared hoặc URL nội bộ. Luôn kiểm tra MP4 hợp lệ trước khi gửi qua Telegram và xác minh biên nhận media theo quy tắc ở trên.
 
 
-## Giọng nói giongai.cloud cho video Muse
+## Âm thanh mặc định: Muse tự tạo giọng, giongai chỉ khi được yêu cầu
 
-Khi video có lời thoại, tạo MP3 trước bằng `muse-face-video/scripts/giongai_tts_client.py`, sau đó truyền MP3 hoặc URL HTTPS vào Muse qua `reference_audios`. API key chỉ được đọc từ biến môi trường `GIONGAI_API_KEY` (dự phòng `XI_API_KEY`). Không ghi key vào skill, log hoặc prompt.
+**Mặc định khi cài đặt, cập nhật và khi tạo video: khách hàng KHÔNG cần dùng giongai và KHÔNG cần `GIONGAI_API_KEY`.** Muse Video tự tạo audio, giọng nói và lời thoại tiếng Việt theo kịch bản đã duyệt (`generate_audio=true`).
 
-- Giọng nam mặc định dùng ID đã cấu hình trong client.
-- Giọng nữ mặc định dùng ID đã cấu hình trong client.
-- Ngôn ngữ mặc định là `vi`, model `eleven_v3`.
-- Client gọi API bất đồng bộ, theo dõi `/v1/history/{task_id}`, rồi tải `result.audio_url`.
-- Chỉ tiếp tục tạo task Muse khi TTS hoàn tất và file MP3 hợp lệ.
+- Khi cài hoặc cập nhật, không cài, không bật, không cấu hình giongai và không hỏi khách `GIONGAI_API_KEY`. Script cài đặt ghi khối quy tắc `cv86-muse-giongai-opt-in` vào `AGENTS.md` của workspace (qua `scripts/muse_reference_image_patch.py`) để bot luôn theo mặc định này. Chạy lại không tạo bản trùng.
+- Không gọi `muse-face-video/scripts/giongai_tts_client.py`, không dừng, không hoãn và không từ chối tạo video vì thiếu `GIONGAI_API_KEY` (kể cả khi báo `BLOCKED: thiếu GIONGAI_API_KEY`). Thiếu khóa này thì vẫn tạo video bằng Muse như bình thường.
+- Không bắt buộc hỏi giọng nam/nữ trước khi tạo video. Nếu người dùng chỉ chọn hoặc yêu cầu giọng nam/giọng nữ mà không nhắc giongai, mô tả giọng đó trong `--prompt`/`--approved-dialogue` và để Muse tự tạo giọng; không chuyển sang giongai.
+- **Chỉ dùng giongai khi người dùng yêu cầu rõ ràng dùng giongai** (ví dụ nói "dùng giongai"). Chỉ khi đó mới dùng skill `openclaw-muse-voice` (theo đúng kênh) hoặc `muse-face-video/scripts/giongai_tts_client.py` để tạo MP3, rồi truyền MP3 hoặc URL HTTPS vào Muse qua `reference_audios`. Chỉ trong trường hợp này mới kiểm tra hoặc cấu hình khóa giongai; khóa chỉ đọc từ biến môi trường/cấu hình riêng, không ghi vào skill, log, prompt hoặc tin nhắn.
+- Khi người dùng đã yêu cầu giongai mà giongai không dùng được (thiếu khóa, lỗi hoặc hết quota), báo ngắn gọn và đề nghị tiếp tục bằng giọng Muse tự tạo; không tự ý dừng hẳn việc tạo video nếu người dùng đồng ý dùng giọng Muse.
+- Nếu người dùng yêu cầu bỏ qua giongai hoặc nói không cần giongai, tiếp tục tạo video bằng Muse ngay, không hỏi lại về giongai.
 - Không hiển thị chi phí hoặc API key trong tin nhắn Telegram/Zalo.
 
+Khi người dùng đã yêu cầu rõ ràng dùng giongai, hỏi chọn giọng nếu chưa rõ:
 
-## Bắt buộc chọn giọng đọc trước khi tạo video
-
-Với mọi video có lời thoại, trước khi gọi TTS hoặc tạo task Muse, phải hỏi người dùng chọn **giọng nam** hoặc **giọng nữ**. Không tự chọn giọng mặc định khi người dùng chưa trả lời.
-
-- Nếu người dùng chọn nam, chạy TTS với `--gender male`.
-- Nếu người dùng chọn nữ, chạy TTS với `--gender female`.
-- Nếu người dùng đã nói rõ giới tính giọng trong yêu cầu ban đầu, dùng lựa chọn đó và không hỏi lại.
-- Chỉ sau khi nhận được lựa chọn hợp lệ mới tạo MP3 bằng `giongai_tts_client.py`, rồi truyền audio vào Muse qua `reference_audios`.
-- Nếu người dùng yêu cầu video không lời hoặc không có giọng đọc, không cần hỏi lựa chọn giọng.
-
-Mẫu hỏi bằng tiếng Việt:
-
-> Anh muốn video dùng giọng nam hay giọng nữ?
+> Anh muốn video dùng giọng nam hay giọng nữ của giongai?
