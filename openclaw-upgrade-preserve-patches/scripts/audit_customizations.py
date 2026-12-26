@@ -19,6 +19,7 @@ SECRET_KEY = re.compile(r"(key|token|secret|password|passwd|cookie|imei|credenti
 GUARD_IMPORT = "tools/zalo-text-delivery-guard/guard.mjs"
 TYPING_MARKERS = ("zalouser-typing-fix v2", "zalo-typing-fix-20261127")
 EXTRA_MEDIA_HOSTS = ("*.zadn.vn", "*.mdchat.me")
+MEDIA_UPLOAD_RETRY_MARKER = "zalo-media-upload-retry v1"
 AGENTS_MARKERS = [
     "reliable-media-delivery:start", "uncertain-text-delivery:start", "zalo-file-delivery-order:start",
     "zalo-buffer-file-send:start", "zalo-group-session-finder-fallback:start", "telegram-zalo-owner-login:start",
@@ -195,6 +196,7 @@ def audit(home, member=None):
         z["version"] = pkg_version(z["root"])
         files = plugin_files(z["root"])
         typing = [f for f in files if any(m in (read(f) or "") for m in TYPING_MARKERS)]
+        upload_retry = [f for f in files if MEDIA_UPLOAD_RETRY_MARKER in (read(f) or "")]
         guard = {}
         for f in files:
             n = (read(f) or "").count(GUARD_IMPORT)
@@ -206,6 +208,8 @@ def audit(home, member=None):
         z.update({
             "typing_fix_files": [os.path.basename(f) for f in typing],
             "typing_fix_present": bool(typing),
+            "media_upload_retry_files": [os.path.basename(f) for f in upload_retry],
+            "media_upload_retry_present": bool(upload_retry),
             "delivery_guard_imports": guard,
             "delivery_guard_present": len(guard) >= 3,
             "monitor_files": [os.path.basename(f) for f in mons],
@@ -312,6 +316,7 @@ def flat_checks(r):
     c = {}
     z = r.get("zalouser") or {}
     c["typing_fix"] = bool(z.get("typing_fix_present"))
+    c["media_upload_retry"] = bool(z.get("media_upload_retry_present"))
     c["delivery_guard"] = bool(z.get("delivery_guard_present"))
     for h, v in (z.get("media_extra_hosts_present") or {}).items():
         c[f"media_host {h}"] = bool(v)
