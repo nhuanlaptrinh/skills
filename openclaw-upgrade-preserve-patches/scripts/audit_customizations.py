@@ -13,6 +13,9 @@ Mã thoát khi --expect-*-model: 4 = model primary lệch giá trị kỳ vọng
 Kiểm tra thêm lệnh `python` (mục python_command): báo OK nếu `python` chạy được và là Python 3,
 nếu thiếu/hỏng thì gợi ý scripts/ensure_python_symlink.py --apply. Chỉ báo, không tự sửa.
 Model mặc định là lựa chọn của chủ, script KHÔNG có kỳ vọng gắn cứng; snapshot trước nâng cấp là chuẩn.
+Kiểm tra thêm bản vá message_output_param (lỗi `output must be "file" and is supported only for read and
+channel-list.` của công cụ message, OpenClaw 2026.12.12/2026.12.13) và tools_by_sender_wildcard
+(agents.entries.*.tools.toolsBySender["*"] có deny chặn lượt hoàn tất tác vụ nền hay không). Chỉ báo, không tự sửa.
 Riêng anhlaptrinhthu từ 2026-12-17: kỳ vọng defaults + main primary = token-codex/codex.
 """
 import argparse, glob, hashlib, json, os, re, shutil, subprocess, sys, time
@@ -191,6 +194,152 @@ def python_command_status():
     return info
 
 
+MSG_OUTPUT_ANCHOR = 'output must be "file" and is supported only for read and channel-list.'
+_MO_ID = r"[A-Za-z_$][\w$]*"
+_MO_Q = r"""[`'"]"""
+_MO_WS = r"\s*"
+
+
+def _mo_q(name):
+    return r"(?P<%s>%s)" % (name, _MO_Q)
+
+
+# Cùng mẫu với scripts/message_output_param_patch.py (tên biến minify tùy ý).
+MSG_OUTPUT_RE_ORIG = re.compile(
+    r"const" + _MO_WS + r"(?P<b>" + _MO_ID + r")" + _MO_WS + r"=" + _MO_WS + r"(?P<l>" + _MO_ID + r")\.output" + _MO_WS + r"===" + _MO_WS
+    + _mo_q("q1") + "file" + r"(?P=q1)" + _MO_WS + r";" + _MO_WS
+    + r"if" + _MO_WS + r"\(" + _MO_WS + r"(?P=l)\.output" + _MO_WS + r"!==" + _MO_WS + r"void 0" + _MO_WS + r"&&" + _MO_WS + r"\(" + _MO_WS
+    + r"!" + _MO_WS + r"(?P=b)" + _MO_WS + r"\|\|" + _MO_WS + r"(?P<y>" + _MO_ID + r")" + _MO_WS + r"!==" + _MO_WS + _mo_q("q2") + "read" + r"(?P=q2)"
+    + _MO_WS + r"&&" + _MO_WS + r"(?P=y)" + _MO_WS + r"!==" + _MO_WS + _mo_q("q3") + "channel-list" + r"(?P=q3)" + _MO_WS + r"\)" + _MO_WS + r"\)" + _MO_WS
+    + r"throw new Error" + _MO_WS + r"\(" + _MO_WS + _mo_q("q4") + re.escape(MSG_OUTPUT_ANCHOR) + r"(?P=q4)" + _MO_WS + r"\)" + _MO_WS + r";"
+)
+MSG_OUTPUT_RE_PATCHED = re.compile(
+    r"const" + _MO_WS + r"(?P<b>" + _MO_ID + r")" + _MO_WS + r"=" + _MO_WS + r"(?P<l>" + _MO_ID + r")\.output" + _MO_WS + r"===" + _MO_WS
+    + _mo_q("q1") + "file" + r"(?P=q1)" + _MO_WS + r"&&" + _MO_WS + r"\(" + _MO_WS + r"(?P<y>" + _MO_ID + r")" + _MO_WS + r"===" + _MO_WS
+    + _mo_q("q2") + "read" + r"(?P=q2)" + _MO_WS + r"\|\|" + _MO_WS + r"(?P=y)" + _MO_WS + r"===" + _MO_WS + _mo_q("q3") + "channel-list" + r"(?P=q3)"
+    + _MO_WS + r"\)" + _MO_WS + r";" + _MO_WS
+    + r"if" + _MO_WS + r"\(" + _MO_WS + r"(?P=l)\.output" + _MO_WS + r"!==" + _MO_WS + r"void 0" + _MO_WS + r"&&" + _MO_WS
+    + r"(?P=l)\.output" + _MO_WS + r"!==" + _MO_WS + _mo_q("q5") + "file" + r"(?P=q5)" + _MO_WS + r"&&" + _MO_WS + r"\(" + _MO_WS
+    + r"(?P=y)" + _MO_WS + r"===" + _MO_WS + _mo_q("q6") + "read" + r"(?P=q6)" + _MO_WS + r"\|\|" + _MO_WS + r"(?P=y)" + _MO_WS + r"===" + _MO_WS
+    + _mo_q("q7") + "channel-list" + r"(?P=q7)" + _MO_WS + r"\)" + _MO_WS + r"\)" + _MO_WS
+    + r"throw new Error" + _MO_WS + r"\(" + _MO_WS + _mo_q("q4") + re.escape(MSG_OUTPUT_ANCHOR) + r"(?P=q4)" + _MO_WS + r"\)" + _MO_WS + r";"
+)
+
+
+def message_output_param_status(core_root, st):
+    """Bản vá bỏ qua `output` thừa của công cụ message (chỉ đọc), tìm file theo nội dung trong dist đang chạy."""
+    info = {"dist": None, "files": [], "status": "unknown"}
+    if core_root:
+        dist = os.path.join(core_root, "dist")
+        info["dist"] = dist
+        states = []
+        if os.path.isdir(dist):
+            for f in js_files(dist):
+                if ".orig" in os.path.basename(f) or ".tmp-" in os.path.basename(f):
+                    continue
+                t = read(f) or ""
+                if MSG_OUTPUT_ANCHOR not in t:
+                    continue
+                o = len(MSG_OUTPUT_RE_ORIG.findall(t))
+                d = len(MSG_OUTPUT_RE_PATCHED.findall(t))
+                fs = "patched" if d == 1 and o == 0 else "unpatched" if o == 1 and d == 0 else "unknown"
+                states.append(fs)
+                info["files"].append({"file": os.path.relpath(f, dist), "status": fs})
+        if not states:
+            info["status"] = "not_applicable"
+        elif all(x == "patched" for x in states):
+            info["status"] = "patched"
+        elif any(x == "unpatched" for x in states) and not any(x == "unknown" for x in states):
+            info["status"] = "unpatched"
+        else:
+            info["status"] = "unknown"
+    logs = sorted(glob.glob(os.path.join(st, "logs", "openclaw-*.log")))[-2:]
+    gw = os.path.join(st, "gateway.log")
+    if os.path.isfile(gw):
+        logs.append(gw)
+    per, total, last = {}, 0, None
+    for lf in logs:
+        t = read(lf) or ""
+        n = t.count("supported only for read and channel-list")
+        times = re.findall(r'"date":"([^"]+)"[^\n]*supported only for read and channel-list', t)
+        if not times:
+            times = re.findall(r"(\d{4}-\d\d-\d\dT[\d:.]+Z?)[^\n]*supported only for read and channel-list", t)
+        per[os.path.basename(lf)] = n
+        total += n
+        if times and (last is None or times[-1] > last):
+            last = times[-1]
+    info["log_occurrences"] = {"total": total, "per_file": per, "last_utc": last}
+    return info
+
+
+TBS_BLOCKING = ("group:runtime", "group:fs", "group:messaging", "exec", "read", "message", "process")
+
+
+def _tbs_eval(scope, tools):
+    if not isinstance(tools, dict) or not isinstance(tools.get("toolsBySender"), dict):
+        return None
+    tbs = tools["toolsBySender"]
+    star = tbs.get("*")
+    item = {"scope": scope, "sender_keys": len(tbs), "wildcard_present": "*" in tbs}
+    if "*" not in tbs:
+        item.update(status="no_wildcard", blocking_deny=[])
+        return item
+    if not isinstance(star, dict):
+        item.update(status="unknown", blocking_deny=[])
+        return item
+    deny = star.get("deny")
+    deny = [d for d in deny if isinstance(d, str)] if isinstance(deny, list) else ([deny] if isinstance(deny, str) else [])
+    blocking = [d for d in deny if d in TBS_BLOCKING]
+    item.update({
+        "wildcard_deny": deny,
+        "wildcard_allow": star.get("allow") if isinstance(star.get("allow"), list) else None,
+        "wildcard_alsoAllow": star.get("alsoAllow") if isinstance(star.get("alsoAllow"), list) else None,
+        "blocking_deny": blocking,
+    })
+    if blocking:
+        item["status"] = "blocking"
+    elif deny:
+        item["status"] = "deny_other"
+    else:
+        item["status"] = "safe"
+    return item
+
+
+def tools_by_sender_wildcard_status(cfg):
+    """agents.entries.*.tools.toolsBySender["*"] (và agents.defaults) có deny chặn lượt hoàn tất nền không. Chỉ in tên công cụ."""
+    if not isinstance(cfg, dict):
+        return {"status": "unknown", "entries": []}
+    ag = cfg.get("agents") or {}
+    found = []
+    it = _tbs_eval("agents.defaults", ag.get("defaults", {}).get("tools") if isinstance(ag.get("defaults"), dict) else None)
+    if it:
+        found.append(it)
+    entries = ag.get("entries") or {}
+    if not entries and isinstance(ag.get("list"), list):
+        entries = {a.get("id", f"#{i}"): a for i, a in enumerate(ag["list"]) if isinstance(a, dict)}
+    for k, v in entries.items():
+        it = _tbs_eval(f"agents.entries.{k}", (v or {}).get("tools") if isinstance(v, dict) else None)
+        if it:
+            found.append(it)
+    it = _tbs_eval("tools", cfg.get("tools"))
+    if it:
+        found.append(it)
+    sts = [f["status"] for f in found]
+    if not found:
+        status = "not_configured"
+    elif "blocking" in sts:
+        status = "blocking"
+    elif "unknown" in sts:
+        status = "unknown"
+    elif "deny_other" in sts:
+        status = "deny_other"
+    elif "safe" in sts:
+        status = "safe"
+    else:
+        status = "no_wildcard"
+    return {"status": status, "entries": found}
+
+
 def audit(home, member=None):
     st = home.rstrip("/") + "/.openclaw"
     r = {"generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "home": home, "hostname": os.uname().nodename}
@@ -339,6 +488,8 @@ def audit(home, member=None):
     blocked = re.findall(r"(\d{4}-\d\d-\d\dT[\d:.]+)\S* \[security\] blocked URL[^\n]*?not in allowlist\): ([a-z0-9.-]+)", t)
     r["media_blocked_log"] = {"count": len(blocked), "last": blocked[-3:]}
     r["python_command"] = python_command_status()
+    r["message_output_param"] = message_output_param_status(core["root"], st)
+    r["tools_by_sender_wildcard"] = tools_by_sender_wildcard_status(cfg)
     return r
 
 
@@ -360,6 +511,12 @@ def flat_checks(r):
     c["config_valid"] = cfg.get("validate") == "valid"
     if "python_command" in r:  # snapshot cũ chưa có mục này thì không so
         c["python_command (python -> Python 3)"] = bool((r.get("python_command") or {}).get("ok"))
+    mo = (r.get("message_output_param") or {}).get("status")
+    if mo in ("patched", "unpatched", "not_applicable"):  # unknown: không so; not_applicable = bản không có kiểm tra đó, coi như không mất
+        c["message_output_param (bỏ qua output thừa của message tool)"] = mo != "unpatched"
+    tb = (r.get("tools_by_sender_wildcard") or {}).get("status")
+    if tb and tb != "unknown":
+        c['tools_by_sender_wildcard ("*" không deny chặn lượt nền)'] = tb != "blocking"
     return c
 
 
@@ -385,6 +542,31 @@ def summary(r):
     else:
         ptxt = "không rõ"
     lines.append(f"  [{'OK ' if pc.get('ok') else 'MISSING'}] python_command (python -> Python 3): {ptxt}")
+    mo = r.get("message_output_param")
+    if mo is not None:
+        ms = mo.get("status")
+        tag = {"patched": "OK ", "not_applicable": "N/A", "unpatched": "MISSING"}.get(ms, "WARN")
+        hint = "; sửa: scripts/message_output_param_patch.py --apply (rồi restart khi chủ đồng ý)" if ms == "unpatched" else ""
+        files = ", ".join(f"{f['file']}={f['status']}" for f in mo.get("files") or []) or "không có file chứa chuỗi kiểm tra"
+        lo = mo.get("log_occurrences") or {}
+        lines.append(f"  [{tag}] message_output_param: {ms} ({files}){hint}; log lỗi output: {lo.get('total')} lần"
+                     + (f", gần nhất {lo.get('last_utc')} UTC" if lo.get("last_utc") else ""))
+    tb = r.get("tools_by_sender_wildcard")
+    if tb is not None:
+        ts = tb.get("status")
+        tag = "MISSING" if ts == "blocking" else "WARN" if ts == "unknown" else "OK "
+        det = []
+        for e in tb.get("entries") or []:
+            d = f"{e['scope']}: {e['status']}"
+            if e.get("blocking_deny"):
+                d += f" deny chặn={e['blocking_deny']}"
+            elif e.get("wildcard_deny"):
+                d += f" deny={e['wildcard_deny']}"
+            if e.get("wildcard_alsoAllow"):
+                d += f" alsoAllow={e['wildcard_alsoAllow']}"
+            det.append(d)
+        hint = '; lượt hoàn tất tác vụ nền có thể bị chặn exec/read/message — xem lại, cấu hình chuẩn an toàn: {"alsoAllow": ["exec", "process", "message"]}' if ts == "blocking" else ""
+        lines.append(f"  [{tag}] tools_by_sender_wildcard: {ts} (" + ("; ".join(det) or "không có toolsBySender") + f"){hint}")
     lines.append(f"  media allowlist hiện tại: {z.get('media_allowlist')}")
     cfg = r.get("config") or {}
     lines.append(f"  model defaults: {json.dumps(cfg.get('defaults_model'), ensure_ascii=False)}")
