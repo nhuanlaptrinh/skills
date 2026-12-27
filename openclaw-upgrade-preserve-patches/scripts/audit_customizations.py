@@ -10,6 +10,8 @@ Chạy TRÊN member (trong container hoặc trên host nếu OpenClaw chạy tr�
 - Tìm code theo NỘI DUNG (marker, import, chuỗi neo), không theo tên file có hash hay số phiên bản.
 Mã thoát khi --compare: 0 = không mất gì; 3 = có mục bị mất/đổi so với snapshot.
 Mã thoát khi --expect-*-model: 4 = model primary lệch giá trị kỳ vọng.
+Kiểm tra thêm lệnh `python` (mục python_command): báo OK nếu `python` chạy được và là Python 3,
+nếu thiếu/hỏng thì gợi ý scripts/ensure_python_symlink.py --apply. Chỉ báo, không tự sửa.
 Model mặc định là lựa chọn của chủ, script KHÔNG có kỳ vọng gắn cứng; snapshot trước nâng cấp là chuẩn.
 Riêng anhlaptrinhthu từ 2026-12-17: kỳ vọng defaults + main primary = token-codex/codex.
 """
@@ -161,6 +163,34 @@ def allowlist_hosts(text):
     return re.findall(r'"([^"]+)"', m.group(1))
 
 
+def python_command_status():
+    """Lệnh `python` có dùng được và là Python 3 không (chỉ đọc).
+
+    Image member thường chỉ có `python3`; khi thiếu `python`, bot gõ `python scripts/...`
+    bị lỗi `python: command not found`. Sửa bằng scripts/ensure_python_symlink.py --apply.
+    """
+    info = {"python": shutil.which("python"), "python3": shutil.which("python3")}
+    link = "/usr/local/bin/python"
+    if os.path.islink(link) and not os.path.exists(link):
+        info["broken_symlink"] = os.readlink(link)
+    if info["python"]:
+        rc, out = run([info["python"], "-c", "import sys; print(sys.version_info[0]); print(sys.version.split()[0])"], timeout=20)
+        lines = out.strip().splitlines()
+        if rc == 0 and len(lines) >= 2 and lines[0].isdigit():
+            info["major"] = int(lines[0])
+            info["version"] = lines[1]
+            info["status"] = "OK" if info["major"] == 3 else "NOT-PYTHON3"
+        else:
+            info["status"] = "BROKEN"
+            info["detail"] = out.strip()[:200]
+    elif info.get("broken_symlink"):
+        info["status"] = "BROKEN-SYMLINK"
+    else:
+        info["status"] = "MISSING"
+    info["ok"] = info["status"] == "OK"
+    return info
+
+
 def audit(home, member=None):
     st = home.rstrip("/") + "/.openclaw"
     r = {"generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "home": home, "hostname": os.uname().nodename}
@@ -308,6 +338,7 @@ def audit(home, member=None):
     t = read(gw) or ""
     blocked = re.findall(r"(\d{4}-\d\d-\d\dT[\d:.]+)\S* \[security\] blocked URL[^\n]*?not in allowlist\): ([a-z0-9.-]+)", t)
     r["media_blocked_log"] = {"count": len(blocked), "last": blocked[-3:]}
+    r["python_command"] = python_command_status()
     return r
 
 
@@ -327,6 +358,8 @@ def flat_checks(r):
         c[f"custom_plugin {p['path']}"] = bool(p["exists"])
     cfg = r.get("config") or {}
     c["config_valid"] = cfg.get("validate") == "valid"
+    if "python_command" in r:  # snapshot cũ chưa có mục này thì không so
+        c["python_command (python -> Python 3)"] = bool((r.get("python_command") or {}).get("ok"))
     return c
 
 
@@ -337,6 +370,21 @@ def summary(r):
     lines.append(f"zalouser: {z.get('root')} v{z.get('version')} ({z.get('source')})")
     for k, v in flat_checks(r).items():
         lines.append(f"  [{'OK ' if v else 'MISSING'}] {k}")
+    pc = r.get("python_command") or {}
+    pst = pc.get("status")
+    if pst == "OK":
+        ptxt = f"{pc.get('python')} -> Python {pc.get('version')} (Python 3)"
+    elif pst == "MISSING":
+        ptxt = "không có lệnh `python` trong PATH -> `python ...` lỗi `python: command not found`; sửa: scripts/ensure_python_symlink.py --apply"
+    elif pst == "BROKEN-SYMLINK":
+        ptxt = f"/usr/local/bin/python là symlink hỏng -> {pc.get('broken_symlink')}; sửa: scripts/ensure_python_symlink.py --apply"
+    elif pst == "NOT-PYTHON3":
+        ptxt = f"{pc.get('python')} là Python {pc.get('version')}, không phải Python 3 (không tự sửa)"
+    elif pst == "BROKEN":
+        ptxt = f"{pc.get('python')} không chạy được: {pc.get('detail')} (không tự sửa)"
+    else:
+        ptxt = "không rõ"
+    lines.append(f"  [{'OK ' if pc.get('ok') else 'MISSING'}] python_command (python -> Python 3): {ptxt}")
     lines.append(f"  media allowlist hiện tại: {z.get('media_allowlist')}")
     cfg = r.get("config") or {}
     lines.append(f"  model defaults: {json.dumps(cfg.get('defaults_model'), ensure_ascii=False)}")

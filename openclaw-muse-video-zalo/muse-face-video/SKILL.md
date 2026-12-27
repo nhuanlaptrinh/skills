@@ -24,7 +24,7 @@ Chọn đúng pipeline theo đầu vào:
 ## Thay mặt theo video mẫu
 
 ```bash
-python scripts/muse_face_video_client.py \
+python3 scripts/muse_face_video_client.py \
   --video <VIDEO_MAU_LOCAL> --face <ANH_MAT_LOCAL> \
   --output <VIDEO_DAU_RA.mp4>
 ```
@@ -51,7 +51,7 @@ python scripts/muse_face_video_client.py \
 ## Tạo video mới không có video mẫu
 
 ```bash
-python scripts/muse_video_client.py create \
+python3 scripts/muse_video_client.py create \
   --prompt "MC giới thiệu sản phẩm ..." --image <FILE_OR_HTTPS_IMAGE> \
   --duration 10 --idempotency-key JOB_ID
 ```
@@ -62,7 +62,7 @@ python scripts/muse_video_client.py create \
    và hỏi anh duyệt hoặc sửa. Không gọi `create`, không tạo task trước khi có
    xác nhận duyệt.
 2. Khi anh duyệt: giữ nguyên lời thoại đã duyệt, gọi ví dụ:
-   `python scripts/muse_video_client.py create --prompt "..." --approved-dialogue "..." --image <FILE_OR_HTTPS_IMAGE> ...`.
+   `python3 scripts/muse_video_client.py create --prompt "..." --approved-dialogue "..." --image <FILE_OR_HTTPS_IMAGE> ...`.
 3. Client gửi `generate_audio=true`; Muse phải đọc đúng lời thoại đã duyệt,
    không tự thay nội dung và không tạo video câm.
 4. Nếu anh yêu cầu sửa, gửi lại một bản nháp mới và chờ duyệt; không tạo video

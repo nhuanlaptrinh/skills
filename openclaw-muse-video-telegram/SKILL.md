@@ -41,6 +41,25 @@ python3 /root/.agents/skills/openclaw-muse-video-telegram/scripts/install_latest
 
 Có thể truyền `--owner-ids`, `--group-ids`, `--telegram-config` hoặc `--api-key` khi người dùng yêu cầu. Báo lại commit nguồn, đường dẫn OpenClaw, trạng thái API key và lỗi restart Gateway.
 
+## Lệnh `python`: luôn dùng `python3`, bảo đảm symlink `python` → `python3`
+
+- Image member OpenClaw thường chỉ có `python3`, không có `python`. Bot từng gõ `python scripts/muse_video_client.py ...` và lỗi `python: command not found` (anhlaptrinhthu: Demo_Rrr 2026-12-26, Demo_Ngoc 2026-12-27), mỗi lần mất thêm 10–15 giây thử lại.
+- Khi cài hoặc cập nhật skill này trên member/VPS, kiểm tra lệnh `python` **bên trong member** (chỉ đọc). Chạy trên host chứa member và kho skill (kho chuẩn ở VPS1 `/root/.agents/skills`; nếu member ở VPS khác thì chép script sang host đó trước). Bỏ `docker exec -i <C>` nếu OpenClaw chạy trực tiếp trên host:
+
+```bash
+docker exec -i <C> python3 - --check < /root/.agents/skills/openclaw-upgrade-preserve-patches/scripts/ensure_python_symlink.py
+```
+
+- Nếu báo `[MISSING]` hoặc `[BROKEN]`, tạo symlink (không ghi đè binary thật, không cần restart gateway):
+
+```bash
+docker exec -i <C> python3 - --apply < /root/.agents/skills/openclaw-upgrade-preserve-patches/scripts/ensure_python_symlink.py
+# hoặc thủ công: docker exec <C> ln -s "$(docker exec <C> command -v python3)" /usr/local/bin/python
+docker exec <C> /usr/bin/bash -c "python --version && python3 --version"
+```
+
+- Mọi lệnh gọi script Muse trong skill này và trong hướng dẫn workspace phải viết `python3 ...`, không viết `python ...`.
+
 ## Ảnh tham chiếu (avatar/logo/ảnh mẫu)
 
 - Khi người dùng gửi ảnh avatar, chân dung, logo, thương hiệu hoặc ảnh tham chiếu để đưa vào video, tạo task bằng `python3 scripts/muse_video_client.py create --prompt "..." --image "<đường dẫn tệp ảnh hoặc URL https://>"`. `--image` (alias `--reference-image`) lặp lại được, tối đa 5 ảnh.

@@ -30,6 +30,7 @@ Skill này tổng hợp từ lần nâng **anhlaptrinhthu (VPS3) 2026.12.1 → 2
 | 10 | Hạ tầng host: socat forward SSH (`ssh-forward-<member>.service`), `<HOME>/.member_pass`, disk/resource guard, dashboard/ứng dụng riêng | Host systemd, bind-mount data | **Còn** (không liên quan gói OpenClaw), chỉ mất nếu **tạo lại container từ image** | `systemctl is-active ...`, `docker inspect` mounts | theo tài liệu từng mục |
 | 11 | Gói vá cũ lưu trong `<HOME>/.openclaw/patches/` (oc1110-port, zalo-typing-20261127, ...) | dữ liệu | Còn, nhưng là **bản vá cho bản cũ** — không chạy lại nguyên văn trên bản mới | — | chỉ dùng skill hiện hành ở mục 1–3 |
 | 12 | **Retry upload media Zalo** (video/ảnh/file gửi đi) khi lỗi mạng tạm thời | Code plugin `zalouser` đang chạy: file có `fetchWithZaloSendContext` (thường `dist/.setup/zalo-js-*.mjs`) | **MẤT** — plugin được cài lại thành generation mới | marker `zalo-media-upload-retry v1`; `scripts/zalo_media_upload_retry_patch.py --check`; log `fetch failed` + `UND_ERR_CONNECT_TIMEOUT` hoặc `UND_ERR_SOCKET` / `other side closed` khi gửi media, rồi `Stable delivery intent is already queued` | `scripts/zalo_media_upload_retry_patch.py --apply` (kèm skill này) |
+| 13 | **Lệnh `python` → Python 3** (symlink `/usr/local/bin/python` → `/usr/bin/python3`) | Hệ thống trong member/host, không thuộc gói OpenClaw | **Còn** khi chỉ nâng cấp OpenClaw; **MẤT** nếu tạo lại container/member từ image (image chỉ có `python3`) | dòng `python_command` trong `scripts/audit_customizations.py`; `scripts/ensure_python_symlink.py --check`; lỗi `python: command not found` khi bot chạy `python scripts/...` | `scripts/ensure_python_symlink.py --apply` (kèm skill này) |
 
 **Bài học 2026-12-16 (anhlaptrinhthu):** sau khi nâng lên 2026.12.12, typing fix bị mất (log `typing start failed` 12:34–12:39 ICT) và guard bị mất hook; cả hai được áp lại lúc ~12:45–12:48 ICT và hiện còn. **Allowlist media (`*.zadn.vn`, `*.mdchat.me`) bị mất và chưa được áp lại.** Bản nâng cấp mới chuyển core sang `<HOME>/.openclaw/git-install/` (launcher ở `/usr/lib/node_modules/openclaw/.openclaw-launcher`), còn `npm ls -g` vẫn báo bản cũ → luôn xác định core theo **tiến trình gateway đang chạy**.
 
@@ -44,6 +45,7 @@ Skill này tổng hợp từ lần nâng **anhlaptrinhthu (VPS3) 2026.12.1 → 2
 - `scripts/audit_customizations.py` — kiểm kê **chỉ đọc**, chạy **bên trong member**: in core đang chạy, plugin zalouser đang chạy, trạng thái mục 1–7, model (không có key), log typing và log chặn media. `--snapshot FILE` lưu JSON (đã che secret); `--compare FILE` so với snapshot trước nâng cấp, báo `LOST`, mã thoát 3 nếu mất mục nào. `--expect-default-model <id>` / `--expect-main-model <id>` so model primary hiện tại với giá trị kỳ vọng, in `MODEL-MISMATCH` và thoát 4 nếu lệch (không có kỳ vọng mặc định nào gắn cứng trong script).
 - `scripts/zalo_media_allowlist_patch.py` — kiểm tra/áp/rollback allowlist media (mục 3), tìm file theo nội dung, backup `*.bak-mediaallow-<STAMP>`, `node --check`, tự khôi phục nếu lỗi. Không restart.
 - `scripts/zalo_media_upload_retry_patch.py` — kiểm tra/áp/rollback retry upload media Zalo (mục 12), pure Python. Tìm file theo nội dung (`const fetchWithZaloSendContext = async` và `MESSAGE_REQUEST_PATH`), idempotent. `--check` in `STATUS: PATCHED`, `STATUS: NOT-PATCHED (WOULD-PATCH)` hoặc `STOP`. `--apply` backup rồi vá; `--rollback` khôi phục từ `--backup-dir` (mặc định `/root/_Backups/anhlaptrinhthu-zalo-media-timeout-20261226`). Chỉ thử lại POST upload `/api/(message|group)/(asyncfile|photo_original)/upload` tới `*.zalo.me` (tối đa 3 lần, connect timeout 30 s). Không thử lại request tạo tin nhắn (`asyncfile/msg`, `photo_original/send`, `sendmsg`). `node --check` trước khi thay file. Không restart.
+- `scripts/ensure_python_symlink.py` — kiểm tra/tạo lệnh `python` (pure Python). Mặc định/`--check` chỉ đọc: in `[OK ]` nếu `python` chạy được và là Python 3, `[MISSING]`/`[BROKEN]` nếu thiếu hoặc symlink hỏng (thoát 1), `[WARN]` nếu `python` là Python 2 hoặc không chạy được (thoát 2). `--apply` tạo `/usr/local/bin/python` → `/usr/bin/python3` (hoặc `python3` tìm được) **chỉ khi** `python` thiếu hoặc `/usr/local/bin/python` là symlink hỏng; không bao giờ ghi đè binary thật hay symlink đang chạy được. Không restart, không gửi tin. Lý do: image member chỉ có `python3`; bot hay gõ `python scripts/muse_video_client.py ...` và lỗi `python: command not found` (anhlaptrinhthu, Demo_Rrr 2026-12-26 và Demo_Ngoc 2026-12-27).
 
 Đưa script vào member mà không ghi file (chạy qua stdin):
 ```bash
@@ -68,6 +70,11 @@ docker exec -i <C> python3 - --home <HOME> < scripts/audit_customizations.py
    ```bash
    docker exec -i <C> python3 - --home <HOME> --check < scripts/zalo_media_allowlist_patch.py
    docker exec -i <C> python3 - --home <HOME> --check < scripts/zalo_media_upload_retry_patch.py
+   ```
+   Kiểm tra lệnh `python` (mục 13) trong member; nếu `MISSING`/`BROKEN` thì chạy lại với `--apply`:
+   ```bash
+   docker exec -i <C> python3 - --check < scripts/ensure_python_symlink.py; echo exit=$?
+   docker exec <C> /usr/bin/bash -c "python --version && python3 --version"
    ```
 5. **Backup** (trên host, thư mục mới, quyền hạn chế):
    - `<HOME>/.openclaw/openclaw.json` (và `.last-good`), `AGENTS.md` các workspace, thư mục skills.
@@ -95,8 +102,9 @@ docker exec -i <C> python3 - --home <HOME> < scripts/audit_customizations.py
    2. **Typing fix** — `openclaw-zalouser-typing-fix` `--check-only` → áp. Làm **sau** guard để backup của typing chứa bản đã có guard.
    3. **Allowlist media** — `docker exec -i <C> python3 - --home <HOME> --check < scripts/zalo_media_allowlist_patch.py`; nếu `WOULD-PATCH` thì chạy lại với `--apply`. Nếu `STOP`: cấu trúc code đã đổi, không sửa tay cho khớp; báo chủ kèm chẩn đoán.
    4. **Retry upload media Zalo** — `docker exec -i <C> python3 - --home <HOME> --check < scripts/zalo_media_upload_retry_patch.py`; nếu `WOULD-PATCH` thì chạy lại với `--apply` (đổi `--backup-dir` nếu không dùng thư mục mặc định). Nếu `STOP`: cấu trúc code đã đổi, không sửa tay cho khớp; báo chủ kèm chẩn đoán. Áp sau typing/guard để không ghi đè marker của chúng; script chỉ chèn thêm, không xóa marker khác.
-   5. **AGENTS.md / skills / plugin tùy biến** — chỉ áp lại nếu marker/thư mục bị mất.
-   6. **openclaw.json** — nếu khóa model/provider/mediaMaxMb đổi ngoài ý muốn: phục hồi đúng khóa đó từ backup, giữ các thay đổi chủ đã chủ động làm.
+   5. **Lệnh `python`** — `docker exec -i <C> python3 - --check < scripts/ensure_python_symlink.py`; nếu thoát 1 (`MISSING`/`BROKEN`) thì chạy lại với `--apply`, rồi xác nhận `docker exec <C> /usr/bin/bash -c "python --version"` trùng `python3 --version`. Không cần restart.
+   6. **AGENTS.md / skills / plugin tùy biến** — chỉ áp lại nếu marker/thư mục bị mất.
+   7. **openclaw.json** — nếu khóa model/provider/mediaMaxMb đổi ngoài ý muốn: phục hồi đúng khóa đó từ backup, giữ các thay đổi chủ đã chủ động làm.
 3. Nếu skill báo `STOP`/không nhận diện được layout: **dừng**, không ép.
 4. Restart gateway **chỉ khi chủ đồng ý**: `docker exec <C> supervisorctl restart openclaw-gateway`. Các bản vá plugin chỉ có hiệu lực sau restart.
 5. Sau restart, kiểm tra `zalouser` đã chạy lại. Nếu `openclaw channels status` báo Zalo Personal `stopped` / `not linked` trong khi phiên vẫn còn (probe sau đó `ok`, credential chưa bị thu hồi), listener có thể đã bị bỏ qua lúc khởi động vì bước `channels.zalouser.is-linked` coi tài khoản là chưa liên kết. Không đăng nhập QR và không gửi tin Zalo. Khi chủ đồng ý, khởi động lại riêng tài khoản: `openclaw gateway call channels.start --admin --params '{"channel":"zalouser","accountId":"default"}'` (cần token gateway trong môi trường lệnh, không in token). Xác nhận `Zalo Personal default: ... linked, running, connected`.
@@ -110,6 +118,7 @@ docker exec -i <C> python3 - --home <HOME> < scripts/audit_customizations.py
 - Guard: `node --experimental-vm-modules --test <HOME>/.openclaw/tools/zalo-text-delivery-guard/test_guard.mjs`.
 - Xoay session: log host `member_<member>_sessions.log` chạy exit 0 và nhận đúng `openclaw_version` mới.
 - Model: gửi thử nội bộ không qua kênh nếu có công cụ; không gửi tin ra Zalo.
+- Lệnh `python`: dòng `python_command` trong kiểm kê là `[OK ]` và `docker exec <C> /usr/bin/bash -c "python --version"` in cùng phiên bản với `python3 --version`.
 
 ## 7. Rollback
 - Bản vá lẻ: dùng rollback của từng skill (`openclaw-zalouser-typing-fix --rollback <STAMP>`, `zalo_media_allowlist_patch.py --rollback <STAMP>`, `zalo_media_upload_retry_patch.py --rollback`, guard theo README của skill đó).
