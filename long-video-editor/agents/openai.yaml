@@ -1,0 +1,4 @@
+interface:
+  display_name: "Long Video Editor"
+  short_description: "Ghép và dựng video dài từ nhiều đoạn"
+  default_prompt: "Dùng $long-video-editor để lập timeline, dựng preview và ghép video dài từ các đoạn người dùng gửi."
