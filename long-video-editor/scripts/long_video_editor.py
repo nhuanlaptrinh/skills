@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Analyze and render a multi-scene video timeline with FFmpeg."""
 from __future__ import annotations
-import argparse, json, shutil, subprocess, sys, tempfile
+import argparse, json, shutil, subprocess, sys, tempfile, shlex
 from pathlib import Path
 
 def run(command):
@@ -27,6 +27,19 @@ def analyze(args):
     Path(args.output).expanduser().write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(payload, ensure_ascii=False, indent=2)); return 0
 
+
+def _can_stream_copy(scenes, sources, width, height, fps):
+    if any(scene.get("start") is not None or scene.get("end") is not None for scene in scenes):
+        return False
+    infos = [probe(source) for source in sources]
+    first = infos[0]
+    # concat demuxer requires identical stream parameters. Keep this check
+    # strict so the fast path never creates a broken or drifting output.
+    for info in infos:
+        if (info["width"], info["height"], info["fps"], info["video_codec"], info["audio"], info["audio_codec"]) != (first["width"], first["height"], first["fps"], first["video_codec"], first["audio"], first["audio_codec"]):
+            return False
+    return first["video_codec"] in {"h264", "hevc", "mpeg4", "vp9", "av1"}
+
 def render(args):
     data = json.loads(Path(args.timeline).expanduser().read_text(encoding="utf-8")); settings = data.get("settings", {})
     width, height, fps = args.width or settings.get("width", 1280), args.height or settings.get("height", 720), args.fps or settings.get("fps", 30)
@@ -38,6 +51,23 @@ def render(args):
         if not source.is_file(): raise RuntimeError(f"Không thấy source của {scene.get('id', 'cảnh')}: {source}")
         sources.append(source)
     output = Path(args.output).expanduser(); output.parent.mkdir(parents=True, exist_ok=True)
+
+    # Fast path for a pure join. When every input already has matching MP4
+    # streams and there are no trims, concatenating packets avoids decoding
+    # and re-encoding the same frames twice. Fall back to the safe normalizer
+    # below for mixed formats, dimensions, FPS, audio, or timeline cuts.
+    if not args.preview and _can_stream_copy(scenes, sources, width, height, fps):
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", delete=False) as listing:
+            listing_path = Path(listing.name)
+            for source in sources:
+                listing.write("file " + shlex.quote(str(source.resolve())) + "\n")
+        try:
+            result = run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listing_path), "-c", "copy", "-movflags", "+faststart", str(output)])
+            if result.returncode == 0:
+                print(json.dumps({"output": str(output.resolve()), "preview": False, "scenes": len(scenes), "mode": "stream-copy"}, ensure_ascii=False)); return 0
+        finally:
+            listing_path.unlink(missing_ok=True)
+
     with tempfile.TemporaryDirectory(prefix="long-video-") as temp:
         normalized = []
         for index, (scene, source) in enumerate(zip(scenes, sources)):
@@ -54,13 +84,21 @@ def render(args):
             result = run(input_args)
             if result.returncode: raise RuntimeError(f"Chuẩn hóa {scene.get('id', index+1)} thất bại: {result.stderr[-1000:]}")
             normalized.append(target)
-        concat = Path(temp) / "concat.txt"; concat.write_text("\n".join(f"file '{p.as_posix()}'" for p in normalized) + "\n", encoding="utf-8")
+        # Use the concat *filter*, not the concat demuxer. The demuxer can
+        # preserve inconsistent input timestamps and produce a file whose
+        # audio duration exceeds its video duration (or appears silent).
+        inputs = []
+        filters = []
+        for i, path in enumerate(normalized):
+            inputs += ["-i", str(path)]
+            filters.append(f"[{i}:v:0]setpts=PTS-STARTPTS[v{i}]")
+            filters.append(f"[{i}:a:0]aresample=48000,asetpts=PTS-STARTPTS[a{i}]")
+        links = "".join(f"[v{i}][a{i}]" for i in range(len(normalized)))
+        filters.append(f"{links}concat=n={len(normalized)}:v=1:a=1[vout][aout]")
+        vf = "[vout]scale=640:-2" if args.preview else "[vout]"
         if args.preview:
-            cmd = ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat), "-vf", "scale=640:-2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-c:a", "aac", str(output)]
-        else:
-            # Re-encode the final stream so audio timestamps are continuous and
-            # players do not silently drop AAC after a scene boundary.
-            cmd = ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat), "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2", "-af", "aresample=async=1:first_pts=0", "-movflags", "+faststart", str(output)]
+            filters.append("[vout]scale=640:-2[vfinal]"); vf = "[vfinal]"
+        cmd = ["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(filters), "-map", vf, "-map", "[aout]", "-c:v", "libx264", "-preset", "veryfast" if args.preview else "medium", "-crf", "28" if args.preview else "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", str(output)]
         result = run(cmd)
         if result.returncode: raise RuntimeError(f"Ghép timeline thất bại: {result.stderr[-1200:]}")
     print(json.dumps({"output": str(output.resolve()), "preview": bool(args.preview), "scenes": len(scenes)}, ensure_ascii=False)); return 0
