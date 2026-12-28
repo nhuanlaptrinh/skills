@@ -2,13 +2,31 @@
 """Analyze and render a multi-scene video timeline with FFmpeg."""
 from __future__ import annotations
 import argparse, json, shutil, subprocess, sys, tempfile, shlex
+import os
 from pathlib import Path
+
+FFMPEG_BIN = "ffmpeg"
+FFPROBE_BIN = "ffprobe"
+
+
+def resolve_binary(requested, env_name, default_name):
+    candidate = requested or os.environ.get(env_name) or default_name
+    resolved = shutil.which(candidate)
+    if resolved:
+        return resolved
+    path = Path(candidate).expanduser()
+    if path.is_file() and os.access(path, os.X_OK):
+        return str(path.resolve())
+    raise RuntimeError(
+        f"Không tìm thấy {default_name}. Đặt {env_name} hoặc truyền đường dẫn bằng tùy chọn CLI."
+    )
+
 
 def run(command):
     return subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
 
 def probe(path):
-    result = run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)])
+    result = run([FFPROBE_BIN, "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)])
     if result.returncode or not result.stdout:
         raise RuntimeError(f"Không đọc được video {path}: {result.stderr[-500:]}")
     data = json.loads(result.stdout); streams = data.get("streams", [])
@@ -62,7 +80,7 @@ def render(args):
             for source in sources:
                 listing.write("file " + shlex.quote(str(source.resolve())) + "\n")
         try:
-            result = run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listing_path), "-c", "copy", "-movflags", "+faststart", str(output)])
+            result = run([FFMPEG_BIN, "-y", "-f", "concat", "-safe", "0", "-i", str(listing_path), "-c", "copy", "-movflags", "+faststart", str(output)])
             if result.returncode == 0:
                 print(json.dumps({"output": str(output.resolve()), "preview": False, "scenes": len(scenes), "mode": "stream-copy"}, ensure_ascii=False)); return 0
         finally:
@@ -73,7 +91,7 @@ def render(args):
         for index, (scene, source) in enumerate(zip(scenes, sources)):
             target = Path(temp) / f"scene-{index:04d}.mp4"
             vf = f"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,fps={fps},format=yuv420p"
-            input_args = ["ffmpeg", "-y"]
+            input_args = [FFMPEG_BIN, "-y"]
             if scene.get("start") is not None:
                 input_args += ["-ss", str(float(scene["start"]))]
             if scene.get("end") is not None and scene.get("start") is not None:
@@ -116,21 +134,28 @@ def inspect(args):
         frames = []
         for index, point in enumerate(points, 1):
             frame = out / f"{stem}-frame-{index:02d}.jpg"
-            frame_result = run(["ffmpeg", "-y", "-ss", str(point), "-i", str(source), "-frames:v", "1", "-q:v", "2", str(frame)])
+            frame_result = run([FFMPEG_BIN, "-y", "-ss", str(point), "-i", str(source), "-frames:v", "1", "-q:v", "2", str(frame)])
             if frame_result.returncode: raise RuntimeError(f"Không trích được khung hình {source}: {frame_result.stderr[-500:]}")
             frames.append(str(frame.resolve()))
-        audio_result = run(["ffmpeg", "-y", "-i", str(source), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(audio)])
+        audio_result = run([FFMPEG_BIN, "-y", "-i", str(source), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(audio)])
         results.append({"source": str(source.resolve()), "frames": frames, "audio": str(audio.resolve()), "has_audio": audio_result.returncode == 0, "duration": duration})
     print(json.dumps({"items": results}, ensure_ascii=False, indent=2)); return 0
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__); sub = parser.add_subparsers(dest="command", required=True)
+    parser.add_argument("--ffmpeg", help="Đường dẫn ffmpeg. Mặc định dùng FFMPEG_BIN hoặc PATH.")
+    parser.add_argument("--ffprobe", help="Đường dẫn ffprobe. Mặc định dùng FFPROBE_BIN hoặc PATH.")
     a = sub.add_parser("analyze"); a.add_argument("--output", required=True); a.add_argument("--width", type=int, default=1280); a.add_argument("--height", type=int, default=720); a.add_argument("--fps", type=int, default=30); a.add_argument("videos", nargs="+"); a.set_defaults(func=analyze)
     r = sub.add_parser("render"); r.add_argument("--timeline", required=True); r.add_argument("--output", required=True); r.add_argument("--preview", action="store_true"); r.add_argument("--width", type=int); r.add_argument("--height", type=int); r.add_argument("--fps", type=int); r.set_defaults(func=render)
     i = sub.add_parser("inspect", help="Trích khung hình đại diện và WAV để trợ lý phân tích nội dung")
     i.add_argument("--output", required=True); i.add_argument("--at", type=float, default=0); i.add_argument("--samples", type=int, default=3, help="Số khung hình đại diện mỗi video"); i.add_argument("videos", nargs="+"); i.set_defaults(func=inspect)
     args = parser.parse_args()
-    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"): parser.error("Cần cài ffmpeg và ffprobe")
+    global FFMPEG_BIN, FFPROBE_BIN
+    try:
+        FFMPEG_BIN = resolve_binary(args.ffmpeg, "FFMPEG_BIN", "ffmpeg")
+        FFPROBE_BIN = resolve_binary(args.ffprobe, "FFPROBE_BIN", "ffprobe")
+    except RuntimeError as exc:
+        parser.error(str(exc))
     try: return args.func(args)
     except (OSError, RuntimeError, json.JSONDecodeError) as exc: print(f"long-video-editor: {exc}", file=sys.stderr); return 2
 

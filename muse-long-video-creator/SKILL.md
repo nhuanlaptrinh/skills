@@ -46,6 +46,23 @@ python3 scripts/create_long_video.py \
 
 Script sẽ tạo task Muse đồng thời, theo dõi từng task, chỉ retry cảnh lỗi khi được gọi lại, tải MP4 và ghép bằng FFmpeg. Không chạy quá 2 task đồng thời để tránh giới hạn API; tăng `--parallel` chỉ khi API đã xác nhận cho phép.
 
+## Chạy trên nhiều máy
+
+Script không phụ thuộc vào tên member hoặc đường dẫn VPS cố định. Nó tự tìm `muse_video_client.py` trong skill Muse Telegram hoặc Zalo cùng kho skills, rồi tìm trong workspace được khai báo. Có thể chỉ rõ client bằng `--client` hoặc biến môi trường `MUSE_VIDEO_CLIENT`.
+
+Các biến môi trường được hỗ trợ gồm `MUSE_VIDEO_CLIENT`, `MUSE_SKILLS_ROOT`, `MUSE_WORKSPACE`, `OPENCLAW_WORKSPACE`, `OPENCLAW_WORKSPACE_DIR`, `OPENCLAW_STATE_DIR`, `FFMPEG_BIN` và `FFPROBE_BIN`. Nếu `ffmpeg` và `ffprobe` đã nằm trong `PATH` thì không cần cấu hình thêm.
+
+Ví dụ dùng client ở workspace riêng
+
+```bash
+MUSE_VIDEO_CLIENT=/srv/openclaw/workspace/scripts/muse_video_client.py \
+python3 scripts/create_long_video.py \
+  --prompts '["Cảnh 1 ...", "Cảnh 2 ..."]' \
+  --output /tmp/video-60s.mp4
+```
+
+Khi không tìm thấy client hoặc FFmpeg, script báo rõ biến môi trường và tùy chọn cần đặt. Không ghi API key vào lệnh hoặc file skill. Client Muse tiếp tục đọc credential theo cơ chế bảo mật sẵn có của chính nó.
+
 ## Yêu cầu bắt buộc
 
 - Không cắt video nguồn để giả vờ hoàn thành thời lượng dài.

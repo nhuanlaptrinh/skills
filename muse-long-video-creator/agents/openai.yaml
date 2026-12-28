@@ -1,0 +1,4 @@
+interface:
+  display_name: "Muse Long Video Creator"
+  short_description: "Tạo video AI dài từ nhiều cảnh Muse rồi ghép bằng FFmpeg"
+  default_prompt: "Dùng $muse-long-video-creator để tạo video AI dài theo nhiều cảnh Muse và ghép thành MP4 hoàn chỉnh."
