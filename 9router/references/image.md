@@ -84,3 +84,9 @@ Common fields above work everywhere. These add/override:
 | `black-forest-labs` (FLUX) | `image` (ref) | `size` → exact `width`/`height`; async |
 | `runwayml` | `image` (ref) | `size` → ratio; async; video models exist |
 | `sdwebui`, `comfyui` | — | Localhost noAuth (`:7860` / `:8188`) |
+
+## Image edits via the VPS1 Reliable Chat Proxy (2026-12-28)
+
+On VPS1, public `/v1` traffic (`codex.anhlaptrinh.vn`, `api-codex.anhlaptrinh.vn`, `9router.anhlaptrinh.vn`) goes through the Reliable Chat Proxy (`127.0.0.1:20129`) before 9router `0.6.3`. 9router `0.6.3` has no `/v1/images/edits` route, so OpenAI-style edit calls (for example OpenClaw `image_generate` edits sent as `multipart/form-data` with `image[]`) used to fail with HTTP 400 `Invalid Server Action request.`.
+
+The proxy now translates `POST /v1/images/edits` (multipart `image` / `image[]` / `images` / `mask` parts, or JSON) into JSON `POST /v1/images/generations` with `image` / `images` as `data:<mime>;base64,...` URLs, which 9router runs in edit mode. Clients can keep calling `/v1/images/edits` normally. Implementation: `/root/Automation/9router/reliable_chat_proxy/image-edits-translate.mjs` + `server.mjs`. Upgrade checklist and rollback: `/root/.agents/skills/9router-upgrade-preserve-patches/SKILL.md`.
