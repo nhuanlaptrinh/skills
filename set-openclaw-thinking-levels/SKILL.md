@@ -20,6 +20,12 @@ Cấu hình model reasoning để OpenClaw dùng được:
 off, minimal, low, medium, high, xhigh
 ```
 
+### Mặc định suy luận Codex
+
+- Mặc định mới là **Light**, biểu diễn bằng `low` trong OpenClaw/Codex API.
+- Mọi ví dụ hoặc lệnh thiết lập mặc định trong skill này phải dùng `--default low`, trừ khi người dùng yêu cầu mức khác.
+- `high` và `xhigh` chỉ dùng khi người dùng yêu cầu rõ. `xhigh` tương ứng Extra High và có thể làm thời gian phản hồi tăng đáng kể.
+
 Với backend không nhận `minimal`, ánh xạ `minimal -> low`. Không tự bật `max` hoặc `ultra`: custom provider của OpenClaw (>= 2026.10.6, kế thừa từ 2026.7.1+) chỉ quảng bá extra effort `xhigh`, và backend/model có thể từ chối hai mức này.
 
 ## Quy trình bắt buộc
@@ -29,13 +35,13 @@ Với backend không nhận `minimal`, ánh xạ `minimal -> low`. Không tự b
 3. Chạy dry-run trước:
 
 ```bash
-node scripts/set_openclaw_thinking_levels.mjs --agent <agent-id> --default off --dry-run
+node scripts/set_openclaw_thinking_levels.mjs --agent <agent-id> --default low --dry-run
 ```
 
 4. Áp dụng thật:
 
 ```bash
-node scripts/set_openclaw_thinking_levels.mjs --agent <agent-id> --default off
+node scripts/set_openclaw_thinking_levels.mjs --agent <agent-id> --default low
 ```
 
 5. Script phải backup trước khi ghi, cập nhật catalog chính và catalog riêng của agent nếu có, chạy `openclaw config validate`, rollback khi validation lỗi và restart Gateway trừ khi dùng `--no-restart`.
@@ -63,7 +69,7 @@ node scripts/set_openclaw_thinking_levels.mjs \
   --all-agents \
   --provider 9r \
   --model gpt-6.2-sol \
-  --default off \
+  --default low \
   --dry-run
 ```
 
@@ -93,7 +99,7 @@ Input:
 
 - File `openclaw.json` hợp lệ.
 - Agent ID hoặc cặp provider/model.
-- Tùy chọn mức mặc định: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`.
+- Tùy chọn mức mặc định: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`. Nếu không có yêu cầu riêng, chọn `low` (Light).
 
 Output:
 

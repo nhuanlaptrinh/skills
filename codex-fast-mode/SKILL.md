@@ -7,6 +7,8 @@ description: Bật fast cho model OpenClaw dùng API tương thích Codex hoặc
 
 Phân biệt nơi cần bật: **OpenClaw chat** và **Codex CLI/Extension** có cấu hình riêng. Chỉ bật nơi người dùng yêu cầu; không tự chuyển model, nhà cung cấp hay sao chép API key. Fast là service tier, không phải reasoning effort.
 
+Mặc định suy luận Codex là **Light** (`model_reasoning_effort = "low"`). Không đổi sang `high` hoặc `xhigh` nếu người dùng chưa yêu cầu rõ.
+
 ## OpenClaw dùng API key nhà cung cấp Codex
 
 1. Xác định đúng máy, user, instance OpenClaw, agent và model đang dùng. API key, URL và provider phải là cấu hình đã cài của OpenClaw; không lấy key của khách khác, không in key hoặc ghi key vào skill. Với nhiều instance, xác định `OPENCLAW_CONFIG_PATH`/`OPENCLAW_STATE_DIR` thực tế của Gateway và CLI đúng instance. Nếu model phiên hiện tại khác primary, xác định `provider/model` chính xác, không đổi primary.

@@ -7,6 +7,8 @@ description: "Cấu hình API tương thích Token Codex (codex.anhlaptrinh.vn/v
 
 Use this skill when a user wants to reuse the custom Codex API configuration on another OpenClaw installation. It configures OpenClaw only; use [cau-hinh-alt-codex](../cau-hinh-alt-codex/SKILL.md) for Codex CLI or IDE extension files.
 
+Khi cấu hình reasoning/thinking cho model Codex, đặt `thinkingDefault` hoặc `reasoning_effort` ở mức `low` (Light) nếu người dùng không chỉ định mức khác. Không tự đặt `xhigh`/Extra High.
+
 ## Defaults
 
 - Provider: `codex-router`
@@ -15,6 +17,7 @@ Use this skill when a user wants to reuse the custom Codex API configuration on 
 - API mode: `openai-completions`
 - Token Codex API IDs: `gpt-6.2-sol` (default), `GPT-6.1-terra`, `gpt-6.3-astra`
 - Default reference: `codex-router/gpt-6.2-sol`
+- Default reasoning: **Light** (`low`). Chỉ dùng `high` hoặc `xhigh` khi người dùng yêu cầu rõ.
 
 Do not name this provider `codex`: OpenClaw may route that reserved name through its Codex plugin and ignore the custom base URL. Keep the provider name `codex-router` unless the target installation has a documented non-conflicting provider name.
 

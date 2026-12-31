@@ -10,6 +10,10 @@ This skill incorporates model, provider, backup, and validation conventions from
 
 Always isolate identities before changing a model or copying configuration.
 
+## Mặc định suy luận Codex
+
+Mọi profile Codex mới dùng **Light** (`model_reasoning_effort = "low"`). Chỉ chuyển sang `high` hoặc `xhigh` (Extra High) khi người dùng yêu cầu rõ. Khi đổi model, giữ nguyên mức suy luận hiện tại nếu người dùng không yêu cầu đổi mức.
+
 ## Goals
 
 - Codex Extension uses the vendor API key/service account in its own Codex profile.
@@ -65,6 +69,7 @@ Preserve unrelated keys in `CODEX_HOME/config.toml` and use a shape like this:
 ```toml
 model_provider = "router"
 model = "gpt-6.2-sol"
+model_reasoning_effort = "low"  # Light mặc định
 model_context_window = 272000
 model_auto_compact_token_limit = 180000
 tool_output_token_limit = 10000

@@ -5,6 +5,11 @@ description: Vận hành bot Telegram quản trị Member VPS OpenClaw tại /ro
 
 # Member VPS Manager Telegram
 
+## Mặc định suy luận Codex
+
+Khi skill này tạo hoặc cập nhật cấu hình/gọi model Token Codex, mặc định dùng **Light** (`low`). Với OpenClaw dùng `thinkingDefault: low`; với Codex CLI/Extension dùng `model_reasoning_effort = "low"`; chỉ dùng `high` hoặc `xhigh` (Extra High) khi người dùng yêu cầu rõ. Giữ nguyên mức người dùng đã chọn khi task chỉ đổi model hoặc phần không liên quan.
+
+
 ## Chính sách model — 2026-10-29
 
 - Với Token Codex, dùng đúng ba ID API hội thoại/suy luận: `gpt-6.2-sol`, `GPT-6.1-terra`, `gpt-6.3-astra`. Mặc định khi cài mới hoặc không chỉ định model là `gpt-6.2-sol`.

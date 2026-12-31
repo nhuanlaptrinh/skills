@@ -5,6 +5,11 @@ description: Process long PDF, DOCX or text documents in resumable chunks, then 
 
 # OpenClaw long-document pipeline
 
+## Mặc định suy luận Codex
+
+Khi skill này tạo hoặc cập nhật cấu hình/gọi model Token Codex, mặc định dùng **Light** (`low`). Với OpenClaw dùng `thinkingDefault: low`; với Codex CLI/Extension dùng `model_reasoning_effort = "low"`; chỉ dùng `high` hoặc `xhigh` (Extra High) khi người dùng yêu cầu rõ. Giữ nguyên mức người dùng đã chọn khi task chỉ đổi model hoặc phần không liên quan.
+
+
 Use this skill for a long document that could exceed context, timeout, or output limits. The pipeline stores a source hash, manifest, extracted source and one validated JSON/TXT result per chunk. It resumes completed work and never treats a partial job as complete.
 
 ## Avata paths

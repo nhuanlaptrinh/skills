@@ -52,10 +52,15 @@ Hệ thống tự động chuyển đổi yêu cầu ngôn ngữ tự nhiên c�
 
 Khi chọn model cho cấu hình Token Codex mới, dùng `gpt-6.2-sol` (mặc định), `GPT-6.1-terra` hoặc `gpt-6.3-astra`. Ví dụ bên dưới dùng model đã cấu hình của HostingManager.
 
+## Mặc định suy luận Codex
+
+Khi skill này tạo hoặc cập nhật cấu hình/gọi model Token Codex, mặc định dùng **Light** (`low`). Với OpenClaw dùng `thinkingDefault: low`; với Codex CLI/Extension dùng `model_reasoning_effort = "low"`; chỉ dùng `high` hoặc `xhigh` (Extra High) khi người dùng yêu cầu rõ. Giữ nguyên mức người dùng đã chọn khi task chỉ đổi model hoặc phần không liên quan.
+
 ```python
 from hosting_manager import HostingManager
 
 # Sinh mã nguồn HTML5/CSS3 với model đã cấu hình
+
 html = HostingManager.generate_rich_html_css(
     specification="Tạo website shop giày thể thao sneaker",
     website_id="WEB-001",

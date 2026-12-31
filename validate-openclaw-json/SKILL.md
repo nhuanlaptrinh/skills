@@ -3,6 +3,10 @@ name: validate-openclaw-json
 description: Kiểm tra, sửa và mở rộng file openclaw.json cho hệ thống OpenClaw (Trợ Lý AI Telegram), gồm thêm bot/account/workspace, cấu hình group không cần mention, và đối chiếu các file mẫu tham khảo đã khử secret. Khi tạo agent/workspace mới, bắt buộc cài reliable-media-delivery, thêm policy vào workspace AGENTS.md và hoàn tất checklist nghiệm thu.
 ---
 
+## Mặc định suy luận Codex
+
+Khi skill này tạo hoặc cập nhật cấu hình/gọi model Token Codex, mặc định dùng **Light** (`low`). Với OpenClaw dùng `thinkingDefault: low`; với Codex CLI/Extension dùng `model_reasoning_effort = "low"`; chỉ dùng `high` hoặc `xhigh` (Extra High) khi người dùng yêu cầu rõ. Giữ nguyên mức người dùng đã chọn khi task chỉ đổi model hoặc phần không liên quan.
+
 # Skill: Kiểm Tra & Sửa File openclaw.json
 
 ## Chính sách model — 2026-10-29

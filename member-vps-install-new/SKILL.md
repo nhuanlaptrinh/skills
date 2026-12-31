@@ -5,6 +5,11 @@ description: "Bung và cấu hình VPS thành viên Docker hoặc VPS chính t�
 
 # Member VPS Install New
 
+## Mặc định suy luận Codex
+
+Khi skill này tạo hoặc cập nhật cấu hình/gọi model Token Codex, mặc định dùng **Light** (`low`). Với OpenClaw dùng `thinkingDefault: low`; với Codex CLI/Extension dùng `model_reasoning_effort = "low"`; chỉ dùng `high` hoặc `xhigh` (Extra High) khi người dùng yêu cầu rõ. Giữ nguyên mức người dùng đã chọn khi task chỉ đổi model hoặc phần không liên quan.
+
+
 Use this skill when creating a new member from a release under
 `/root/Apps/member_vps/template-releases/`. The operation is scoped to one new
 member container and its data directory. Never reuse another member's volume,

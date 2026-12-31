@@ -121,7 +121,7 @@ Before changing production, back up `openclaw.json`, the relevant session-rotati
 
 For a finance or stateless reporting agent, use this baseline after confirming the configuration schema supports each field:
 
-- Set `thinkingDefault: off` unless the user explicitly needs reasoning.
+- Set `thinkingDefault: low` (Light) by default. Use `off` only when the user explicitly requests no reasoning, and use higher levels only when explicitly requested.
 - Set `contextInjection: continuation-skip` for independent Telegram turns.
 - Bound per-file bootstrap input around `4k–6k` characters and total bootstrap around `10k–12k` characters.
 - Keep context pruning in `cache-ttl` mode with a short verified TTL, such as `5m`.
