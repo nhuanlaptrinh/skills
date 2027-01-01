@@ -278,9 +278,10 @@ GIONGAI_LINES = [
     "## Muse Video — âm thanh mặc định, giongai chỉ khi được yêu cầu (BẮT BUỘC)",
     "",
     "- Mặc định Muse Video tự tạo audio, giọng nói và lời thoại theo kịch bản đã duyệt. Khách hàng KHÔNG cần dùng giongai và KHÔNG cần GIONGAI_API_KEY khi cài đặt, cập nhật hay tạo video.",
+    "- Video mới có lời thoại: sau khi duyệt, mặc định chạy python3 scripts/muse_video_client.py create --prompt \"<mô tả cảnh>\" --approved-dialogue \"<lời thoại đã duyệt>\" --audio-prompt \"Giọng tiếng Việt tự nhiên, rõ ràng; đọc đúng lời thoại đã duyệt.\" để Muse tự tạo giọng, không tạo MP3 trước. Giữ audio gốc khi thay mặt theo video mẫu có audio.",
     "- KHÔNG gọi giongai_tts_client.py hay dịch vụ giongai, KHÔNG dừng, hoãn hoặc từ chối tạo video vì thiếu GIONGAI_API_KEY (kể cả khi gặp \"BLOCKED: thiếu GIONGAI_API_KEY\"), và KHÔNG yêu cầu người dùng cấu hình GIONGAI_API_KEY. Thiếu khóa này thì vẫn tạo video bằng Muse như bình thường.",
     "- Không bắt buộc hỏi giọng nam/nữ trước khi tạo video. Nếu người dùng chỉ chọn giọng nam/giọng nữ mà không nhắc giongai, mô tả giọng đó trong prompt/lời thoại và để Muse tự tạo giọng.",
-    "- CHỈ dùng giongai khi người dùng yêu cầu rõ ràng dùng giongai. Chỉ khi đó mới kiểm tra hoặc cấu hình khóa giongai, tạo MP3 rồi truyền vào Muse qua reference_audios.",
+    "- CHỈ cài đặt, cấu hình và dùng giongai khi người dùng yêu cầu rõ ràng dùng giongai lúc cài skill hoặc sau đó. Máy có sẵn GIONGAI_API_KEY cũng không tự bật giongai. Chỉ khi đó mới kiểm tra hoặc cấu hình khóa giongai, tạo MP3 rồi truyền vào Muse qua reference_audios.",
     "- Nếu người dùng yêu cầu bỏ qua giongai hoặc nói không cần giongai, tiếp tục tạo video bằng Muse ngay, không hỏi lại về giongai.",
 ]
 GIONGAI_BLOCK = GIONGAI_START + "\n" + "\n".join(GIONGAI_LINES) + "\n" + GIONGAI_END + "\n"

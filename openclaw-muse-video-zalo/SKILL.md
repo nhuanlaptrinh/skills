@@ -68,6 +68,7 @@ docker exec <C> /usr/bin/bash -c "python --version && python3 --version"
 ## Luồng tạo video qua Zalo
 
 - Lượt đầu gửi kịch bản nháp để duyệt. Chỉ tạo sau khi người dùng duyệt.
+- Video có lời thoại mặc định dùng giọng gốc của Muse: gọi `python3 scripts/muse_video_client.py create --prompt "..." --approved-dialogue "..." --audio-prompt "..."` theo mục "Âm thanh mặc định" bên dưới. Không tạo MP3 bằng giongai trước.
 - Tạo task bằng `POST /v1/videos/tasks` với `Idempotency-Key`, lưu `task_id`, theo dõi đúng task đó, rồi tải MP4 từ `data.output.url`.
 - Mặc định 15 giây, 9:16, 720p, có âm thanh. Thời lượng hợp lệ từ 4 đến 30 giây.
 - Gửi MP4 theo mục "Gửi file và báo kết quả qua Zalo" bên dưới. Nếu kết quả không chắc chắn thì dừng để đối soát, không tự gửi lặp.
@@ -120,11 +121,33 @@ Video mẫu cục bộ chỉ được upload qua `MUSE_VIDEO_HOST_URL` HTTPS cô
 
 ## Âm thanh mặc định: Muse tự tạo giọng, giongai chỉ khi được yêu cầu
 
-**Mặc định khi cài đặt, cập nhật và khi tạo video: khách hàng KHÔNG cần dùng giongai và KHÔNG cần `GIONGAI_API_KEY`.** Muse Video tự tạo audio, giọng nói và lời thoại tiếng Việt theo kịch bản đã duyệt (`generate_audio=true`).
+**Mặc định khi cài đặt, cập nhật và khi tạo video: KHÔNG dùng giongai và KHÔNG cần `GIONGAI_API_KEY`.** Muse Video tự tạo audio, giọng nói và lời thoại tiếng Việt theo kịch bản đã duyệt (`generate_audio=true`).
 
 - Khi cài hoặc cập nhật, không cài, không bật, không cấu hình giongai và không hỏi khách `GIONGAI_API_KEY`. Script cài đặt ghi khối quy tắc `cv86-muse-giongai-opt-in` vào `AGENTS.md` của workspace (qua `scripts/muse_reference_image_patch.py`) để bot luôn theo mặc định này. Chạy lại không tạo bản trùng.
 - Không gọi `muse-face-video/scripts/giongai_tts_client.py`, không dừng, không hoãn và không từ chối tạo video vì thiếu `GIONGAI_API_KEY` (kể cả khi báo `BLOCKED: thiếu GIONGAI_API_KEY`). Thiếu khóa này thì vẫn tạo video bằng Muse như bình thường.
 - Không bắt buộc hỏi giọng nam/nữ trước khi tạo video. Nếu người dùng chỉ chọn hoặc yêu cầu giọng nam/giọng nữ mà không nhắc giongai, mô tả giọng đó trong `--prompt`/`--approved-dialogue` và để Muse tự tạo giọng; không chuyển sang giongai.
+
+### Mặc định: dùng giọng gốc của Muse
+
+Sau khi người dùng duyệt kịch bản, tạo video mới có lời thoại bằng giọng gốc của Muse. Chạy lệnh từ thư mục workspace đã cài Muse Video; nếu dùng gói đi kèm skill, thay `scripts/muse_video_client.py` bằng `muse-face-video/scripts/muse_video_client.py`.
+
+```bash
+python3 scripts/muse_video_client.py create \
+  --prompt "MC đứng trong phòng khách giới thiệu sản phẩm" \
+  --approved-dialogue "Xin chào anh chị, hôm nay em giới thiệu sản phẩm mới." \
+  --audio-prompt "Giọng tiếng Việt tự nhiên, rõ ràng; đọc đúng lời thoại đã duyệt, nhạc nền nhẹ." \
+  --duration 10 --aspect-ratio 9:16 --idempotency-key JOB_ID
+```
+
+- `--prompt` là bắt buộc và mô tả cảnh quay. `--approved-dialogue` nhận nguyên văn lời thoại đã duyệt. `--audio-prompt` mô tả giọng nói và âm thanh mong muốn để Muse tự tạo, không cần tạo MP3 trước.
+- `--duration` từ 4 đến 30 giây (mặc định 15), `--aspect-ratio` mặc định `9:16`, `--idempotency-key` là mã duy nhất của từng video. Thêm `--image <FILE_OR_HTTPS_IMAGE>` nếu có ảnh tham chiếu.
+- Client tự gửi `generate_audio=true`. Giữ nguyên quy tắc duyệt kịch bản và video không lời; khi thay mặt theo video mẫu có audio, vẫn giữ audio gốc.
+- Quy tắc này thay thế các hướng dẫn cũ bắt buộc tạo MP3 bằng `giongai_tts_client.py` trước khi tạo video. Khi cập nhật bản cài cũ, thay cả skill chính và sub-skill `muse-face-video/` bằng bản hiện tại.
+
+### Tùy chọn: cài và dùng giongai.cloud
+
+Mục này **không phải bước bắt buộc**. Chỉ cài đặt, cấu hình và sử dụng giongai khi người dùng yêu cầu rõ ràng dùng giongai lúc cài skill, hoặc sau đó chủ động yêu cầu rõ ràng dùng giongai cho video. Máy có sẵn `GIONGAI_API_KEY` cũng không tự bật giongai.
+
 - **Chỉ dùng giongai khi người dùng yêu cầu rõ ràng dùng giongai** (ví dụ nói "dùng giongai"). Chỉ khi đó mới dùng skill `openclaw-muse-voice` (theo đúng kênh) hoặc `muse-face-video/scripts/giongai_tts_client.py` để tạo MP3, rồi truyền MP3 hoặc URL HTTPS vào Muse qua `reference_audios`. Chỉ trong trường hợp này mới kiểm tra hoặc cấu hình khóa giongai; khóa chỉ đọc từ biến môi trường/cấu hình riêng, không ghi vào skill, log, prompt hoặc tin nhắn.
 - Khi người dùng đã yêu cầu giongai mà giongai không dùng được (thiếu khóa, lỗi hoặc hết quota), báo ngắn gọn và đề nghị tiếp tục bằng giọng Muse tự tạo; không tự ý dừng hẳn việc tạo video nếu người dùng đồng ý dùng giọng Muse.
 - Nếu người dùng yêu cầu bỏ qua giongai hoặc nói không cần giongai, tiếp tục tạo video bằng Muse ngay, không hỏi lại về giongai.
