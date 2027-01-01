@@ -466,6 +466,38 @@ def _print(payload: dict[str, Any]) -> None:
     sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
 
 
+
+# cv87-muse-voice-fallback
+DEFAULT_MUSE_AUDIO_PROMPT = "Giọng tiếng Việt tự nhiên, rõ ràng; đọc đúng lời thoại đã duyệt."
+
+
+def giongai_audio_fallback(audio_path: str | None, use_giongai: bool = False) -> dict[str, Any] | None:
+    """Use Muse's own voice when giongai audio was requested but is not available.
+
+    Returns None when no giongai audio was requested, or when the given file exists
+    and is non-empty. Otherwise returns a fallback record. Never raises BLOCKED.
+    """
+    path = (audio_path or "").strip()
+    if not use_giongai and not path:
+        return None
+    if path:
+        candidate = Path(path)
+        try:
+            if candidate.is_file() and candidate.stat().st_size > 0:
+                return None
+        except OSError:
+            pass
+        reason = "missing_giongai_audio"
+    else:
+        reason = "giongai_audio_unavailable"
+    return {
+        "voice": "muse_default",
+        "status": "fallback_muse_voice",
+        "reason": reason,
+        "use_giongai_audio": False,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Muse Video 2 REST helper. Reads TOKEN_CODEX_API_KEY from the environment.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -479,6 +511,8 @@ def main(argv: list[str] | None = None) -> int:
     create.add_argument("--match-voice-length", action="store_true")
     create.add_argument("--voice-seconds", type=int)
     create.add_argument("--audio-prompt")
+    create.add_argument("--audio", default="", help="Optional giongai MP3. If missing or empty, Muse uses its own voice.")
+    create.add_argument("--use-giongai", action="store_true", help="Caller wanted giongai audio. Missing audio falls back to Muse voice.")
     create.add_argument("--idempotency-key")
     create.add_argument(
         "--image",
@@ -504,6 +538,10 @@ def main(argv: list[str] | None = None) -> int:
     download.add_argument("--url", required=True)
     download.add_argument("--dest", required=True)
 
+    check = sub.add_parser("check-voice", help="Report whether Muse default voice will be used. Does not create a video.")
+    check.add_argument("--audio", default="")
+    check.add_argument("--use-giongai", action="store_true")
+
     args = parser.parse_args(argv)
     try:
         if args.command == "create":
@@ -513,20 +551,33 @@ def main(argv: list[str] | None = None) -> int:
                 args.approved_dialogue,
                 has_reference_images=bool(args.images),
             )
+            fallback = giongai_audio_fallback(getattr(args, "audio", ""), getattr(args, "use_giongai", False))
+            audio_prompt = args.audio_prompt
+            if fallback and not (audio_prompt or "").strip():
+                audio_prompt = DEFAULT_MUSE_AUDIO_PROMPT
             result = create_task(
                 prompt,
                 duration=args.duration,
                 match_voice_length=args.match_voice_length,
                 voice_seconds=args.voice_seconds,
                 aspect_ratio=args.aspect_ratio or None,
-                audio_prompt=args.audio_prompt,
+                audio_prompt=audio_prompt,
                 idempotency_key=args.idempotency_key,
                 images=args.images,
             )
+            if fallback:
+                result.update(fallback)
             _print(result)
             return 0
         if args.command == "upload-image":
             _print(upload_reference_image(args.file))
+            return 0
+        if args.command == "check-voice":
+            fallback = giongai_audio_fallback(args.audio, args.use_giongai)
+            if fallback:
+                _print({"ok": True, **fallback})
+            else:
+                _print({"ok": True, "status": "giongai_audio_available" if (args.audio or "").strip() else "muse_default", "voice": "muse_default" if not (args.audio or "").strip() else "giongai_audio"})
             return 0
         if args.command == "quote":
             built = build_create_payload("quote", duration=args.duration, aspect_ratio=args.aspect_ratio or None)

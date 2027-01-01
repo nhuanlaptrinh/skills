@@ -73,6 +73,8 @@ Theo dõi task bằng `status`, tải MP4 khi `succeeded`, rồi gửi đúng t�
 
 ## Âm thanh mặc định: Muse tự tạo giọng, giongai chỉ khi được yêu cầu
 
+- Nếu đã chọn giongai nhưng thiếu `GIONGAI_API_KEY` hoặc `XI_API_KEY` (biến môi trường hoặc file `.env`), `giongai_tts_client.py` in `{"status":"fallback_muse_voice"}` và thoát mã 10, không báo BLOCKED. Tạo tiếp bằng `muse_video_client.py create --approved-dialogue ... --audio-prompt ...`. Nếu `create` nhận `--audio` mà file không có, client cũng dùng giọng Muse.
+
 **Mặc định: KHÔNG cần dùng giongai và KHÔNG cần `GIONGAI_API_KEY`.** Khi tạo video mới, Muse tự tạo audio, giọng nói và lời thoại theo kịch bản đã duyệt (`generate_audio=true`). Khi thay mặt theo video mẫu có audio, giữ nguyên audio gốc như quy trình ở trên.
 
 - Không gọi `giongai_tts_client.py`, không dừng, không hoãn và không từ chối tạo video vì thiếu `GIONGAI_API_KEY` (kể cả khi báo `BLOCKED: thiếu GIONGAI_API_KEY`). Thiếu khóa này thì vẫn tạo video bằng Muse như bình thường.

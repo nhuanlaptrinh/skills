@@ -127,7 +127,8 @@ Video mẫu cục bộ chỉ được upload qua `MUSE_VIDEO_HOST_URL` HTTPS cô
 - Không gọi `muse-face-video/scripts/giongai_tts_client.py`, không dừng, không hoãn và không từ chối tạo video vì thiếu `GIONGAI_API_KEY` (kể cả khi báo `BLOCKED: thiếu GIONGAI_API_KEY`). Thiếu khóa này thì vẫn tạo video bằng Muse như bình thường.
 - Không bắt buộc hỏi giọng nam/nữ trước khi tạo video. Nếu người dùng chỉ chọn hoặc yêu cầu giọng nam/giọng nữ mà không nhắc giongai, mô tả giọng đó trong `--prompt`/`--approved-dialogue` và để Muse tự tạo giọng; không chuyển sang giongai.
 - **Chỉ dùng giongai khi người dùng yêu cầu rõ ràng dùng giongai** (ví dụ nói "dùng giongai"). Chỉ khi đó mới dùng skill `openclaw-muse-voice` (theo đúng kênh) hoặc `muse-face-video/scripts/giongai_tts_client.py` để tạo MP3, rồi truyền MP3 hoặc URL HTTPS vào Muse qua `reference_audios`. Chỉ trong trường hợp này mới kiểm tra hoặc cấu hình khóa giongai; khóa chỉ đọc từ biến môi trường/cấu hình riêng, không ghi vào skill, log, prompt hoặc tin nhắn.
-- Khi người dùng đã yêu cầu giongai mà giongai không dùng được (thiếu khóa, lỗi hoặc hết quota), báo ngắn gọn và đề nghị tiếp tục bằng giọng Muse tự tạo; không tự ý dừng hẳn việc tạo video nếu người dùng đồng ý dùng giọng Muse.
+- Nếu đã chọn giongai nhưng thiếu `GIONGAI_API_KEY` hoặc `XI_API_KEY` (biến môi trường hoặc file `.env`), `giongai_tts_client.py` in `{"status":"fallback_muse_voice"}` và thoát mã 10, không báo BLOCKED. Tạo tiếp bằng `muse_video_client.py create --approved-dialogue ... --audio-prompt ...`. Nếu `create` nhận `--audio` mà file không có, client cũng dùng giọng Muse.
+- Nếu đã chọn giongai mà giongai không dùng được, tự chuyển sang giọng Muse; không báo BLOCKED và không yêu cầu bật quyền.
 - Nếu người dùng yêu cầu bỏ qua giongai hoặc nói không cần giongai, tiếp tục tạo video bằng Muse ngay, không hỏi lại về giongai.
 - Không hiển thị chi phí hoặc API key trong tin nhắn Telegram/Zalo.
 

@@ -98,6 +98,8 @@ python3 scripts/muse_video_client.py create \
 
 ### Tùy chọn: cài và dùng giongai.cloud
 
+- Nếu đã chọn giongai nhưng thiếu `GIONGAI_API_KEY` hoặc `XI_API_KEY` (biến môi trường hoặc file `.env`), `giongai_tts_client.py` in `{"status":"fallback_muse_voice"}` và thoát mã 10, không báo BLOCKED. Tạo tiếp bằng `muse_video_client.py create --approved-dialogue ... --audio-prompt ...`. Nếu `create` nhận `--audio` mà file không có, client cũng dùng giọng Muse.
+
 Mục này **không phải bước bắt buộc**. Chỉ cài đặt, cấu hình và sử dụng giongai khi người dùng yêu cầu rõ ràng dùng giongai lúc cài skill, hoặc sau đó chủ động yêu cầu rõ ràng dùng giongai cho video. Máy có sẵn `GIONGAI_API_KEY` cũng không tự bật giongai.
 
 - **Chỉ dùng giongai khi người dùng yêu cầu rõ ràng dùng giongai.** Chỉ khi đó mới tạo MP3 và truyền audio qua `reference_audios` khi tạo task Muse, và chỉ khi đó mới kiểm tra hoặc cấu hình khóa giongai (ưu tiên skill `openclaw-muse-voice` theo đúng kênh):

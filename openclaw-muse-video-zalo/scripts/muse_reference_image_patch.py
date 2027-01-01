@@ -275,25 +275,37 @@ def patch_agents(path):
 GIONGAI_START = "<!-- cv86-muse-giongai-opt-in:start -->"
 GIONGAI_END = "<!-- cv86-muse-giongai-opt-in:end -->"
 GIONGAI_LINES = [
-    "## Muse Video — âm thanh mặc định, giongai chỉ khi được yêu cầu (BẮT BUỘC)",
+    "## Muse Video — giọng nói",
     "",
-    "- Mặc định Muse Video tự tạo audio, giọng nói và lời thoại theo kịch bản đã duyệt. Khách hàng KHÔNG cần dùng giongai và KHÔNG cần GIONGAI_API_KEY khi cài đặt, cập nhật hay tạo video.",
-    "- Video mới có lời thoại: sau khi duyệt, mặc định chạy python3 scripts/muse_video_client.py create --prompt \"<mô tả cảnh>\" --approved-dialogue \"<lời thoại đã duyệt>\" --audio-prompt \"Giọng tiếng Việt tự nhiên, rõ ràng; đọc đúng lời thoại đã duyệt.\" để Muse tự tạo giọng, không tạo MP3 trước. Giữ audio gốc khi thay mặt theo video mẫu có audio.",
-    "- KHÔNG gọi giongai_tts_client.py hay dịch vụ giongai, KHÔNG dừng, hoãn hoặc từ chối tạo video vì thiếu GIONGAI_API_KEY (kể cả khi gặp \"BLOCKED: thiếu GIONGAI_API_KEY\"), và KHÔNG yêu cầu người dùng cấu hình GIONGAI_API_KEY. Thiếu khóa này thì vẫn tạo video bằng Muse như bình thường.",
-    "- Không bắt buộc hỏi giọng nam/nữ trước khi tạo video. Nếu người dùng chỉ chọn giọng nam/giọng nữ mà không nhắc giongai, mô tả giọng đó trong prompt/lời thoại và để Muse tự tạo giọng.",
-    "- CHỈ cài đặt, cấu hình và dùng giongai khi người dùng yêu cầu rõ ràng dùng giongai lúc cài skill hoặc sau đó. Máy có sẵn GIONGAI_API_KEY cũng không tự bật giongai. Chỉ khi đó mới kiểm tra hoặc cấu hình khóa giongai, tạo MP3 rồi truyền vào Muse qua reference_audios.",
-    "- Nếu người dùng yêu cầu bỏ qua giongai hoặc nói không cần giongai, tiếp tục tạo video bằng Muse ngay, không hỏi lại về giongai.",
+    "- Mặc định dùng giọng Muse. Nếu giongai thiếu khóa hoặc không tạo được MP3, scripts/giongai_tts_client.py trả status fallback_muse_voice (exit 10); tạo tiếp bằng muse_video_client.py create --approved-dialogue ... --audio-prompt ... .",
 ]
 GIONGAI_BLOCK = GIONGAI_START + "\n" + "\n".join(GIONGAI_LINES) + "\n" + GIONGAI_END + "\n"
 
 
 def patch_agents_giongai_opt_in(path):
-    """Ensure the giongai opt-in rule block exists once in AGENTS.md (idempotent)."""
+    """Replace any previous cv86 giongai block with the short note (idempotent)."""
     s = path.read_text(encoding="utf-8")
     if GIONGAI_START in s and GIONGAI_END in s:
-        a = s.index(GIONGAI_START)
-        b = s.index(GIONGAI_END) + len(GIONGAI_END)
-        updated = s[:a] + GIONGAI_BLOCK.rstrip("\n") + s[b:]
+        parts = []
+        rest = s
+        short = GIONGAI_BLOCK.rstrip("\n")
+        while GIONGAI_START in rest and GIONGAI_END in rest:
+            a = rest.index(GIONGAI_START)
+            b = rest.find(GIONGAI_END, a)
+            if b < 0:
+                break
+            b += len(GIONGAI_END)
+            parts.append(rest[:a])
+            parts.append(short)
+            rest = rest[b:]
+        parts.append(rest)
+        updated = "".join(parts)
+        short = GIONGAI_BLOCK.rstrip("\n")
+        first = updated.find(short)
+        if first >= 0:
+            head = updated[: first + len(short)]
+            tail = updated[first + len(short) :].replace(short, "")
+            updated = head + tail
         result = "replaced"
     else:
         updated = s.rstrip("\n") + "\n\n" + GIONGAI_BLOCK
@@ -305,6 +317,125 @@ def patch_agents_giongai_opt_in(path):
     return result
 
 
+
+VOICE_FALLBACK_MARK = "# cv87-muse-voice-fallback"
+VOICE_FALLBACK_HELPER = """
+# cv87-muse-voice-fallback
+DEFAULT_MUSE_AUDIO_PROMPT = "Giọng tiếng Việt tự nhiên, rõ ràng; đọc đúng lời thoại đã duyệt."
+
+
+def giongai_audio_fallback(audio_path: str | None, use_giongai: bool = False) -> dict[str, Any] | None:
+    # Use Muse own voice when giongai audio was requested but is not available.
+    path = (audio_path or "").strip()
+    if not use_giongai and not path:
+        return None
+    if path:
+        candidate = Path(path)
+        try:
+            if candidate.is_file() and candidate.stat().st_size > 0:
+                return None
+        except OSError:
+            pass
+        reason = "missing_giongai_audio"
+    else:
+        reason = "giongai_audio_unavailable"
+    return {
+        "voice": "muse_default",
+        "status": "fallback_muse_voice",
+        "reason": reason,
+        "use_giongai_audio": False,
+    }
+
+"""
+
+
+def patch_client_voice_fallback(path: Path) -> str:
+    """Add --audio/--use-giongai fallback to an installed muse_video_client.py (idempotent)."""
+    s = path.read_text(encoding="utf-8")
+    if VOICE_FALLBACK_MARK in s:
+        return "already"
+    if "\ndef main(" not in s:
+        return "skipped-no-main"
+    s = s.replace("\ndef main(", "\n" + VOICE_FALLBACK_HELPER + "\ndef main(", 1)
+    arg = '    create.add_argument("--audio-prompt")\n'
+    if arg in s and '"--audio"' not in s:
+        s = s.replace(
+            arg,
+            arg
+            + '    create.add_argument("--audio", default="", help="Optional giongai MP3. If missing or empty, Muse uses its own voice.")\n'
+            + '    create.add_argument("--use-giongai", action="store_true", help="Caller wanted giongai audio. Missing audio falls back to Muse voice.")\n',
+            1,
+        )
+    dest = '    download.add_argument("--dest", required=True)\n'
+    if dest in s and '"check-voice"' not in s:
+        s = s.replace(
+            dest,
+            dest
+            + '\n    check = sub.add_parser("check-voice", help="Report whether Muse default voice will be used. Does not create a video.")\n'
+            + '    check.add_argument("--audio", default="")\n'
+            + '    check.add_argument("--use-giongai", action="store_true")\n',
+            1,
+        )
+    old_call = "            result = create_task(\n"
+    if old_call in s and "fallback = giongai_audio_fallback" not in s:
+        s = s.replace(
+            old_call,
+            "            fallback = giongai_audio_fallback(getattr(args, \"audio\", \"\"), getattr(args, \"use_giongai\", False))\n"
+            "            audio_prompt = args.audio_prompt\n"
+            "            if fallback and not (audio_prompt or \"\").strip():\n"
+            "                audio_prompt = DEFAULT_MUSE_AUDIO_PROMPT\n"
+            + old_call,
+            1,
+        )
+        s = s.replace(
+            "                audio_prompt=args.audio_prompt,\n",
+            "                audio_prompt=audio_prompt,\n",
+            1,
+        )
+        s = s.replace(
+            "            _print(result)\n            return 0\n",
+            "            if fallback:\n                result.update(fallback)\n            _print(result)\n            return 0\n",
+            1,
+        )
+    quote = '        if args.command == "quote":'
+    if quote in s and 'args.command == "check-voice"' not in s:
+        s = s.replace(
+            quote,
+            '        if args.command == "check-voice":\n'
+            '            fallback = giongai_audio_fallback(args.audio, args.use_giongai)\n'
+            '            if fallback:\n'
+            '                _print({"ok": True, **fallback})\n'
+            '            else:\n'
+            '                _print({"ok": True, "status": "muse_default", "voice": "muse_default"})\n'
+            '            return 0\n'
+            + quote,
+            1,
+        )
+    ast_ok = True
+    try:
+        compile(s, str(path), "exec")
+    except SyntaxError:
+        ast_ok = False
+    if not ast_ok:
+        return "skipped-syntax"
+    path.write_text(s, encoding="utf-8")
+    return "patched"
+
+
+def install_giongai_fallback_client(workspace: Path) -> str:
+    """Copy the skill giongai client (fallback signal) into workspace scripts."""
+    source = Path(__file__).resolve().parent.parent / "muse-face-video" / "scripts" / "giongai_tts_client.py"
+    scripts = workspace / "scripts"
+    if not source.is_file() or not scripts.is_dir():
+        return "missing"
+    dest = scripts / "giongai_tts_client.py"
+    data = source.read_bytes()
+    if dest.is_file() and dest.read_bytes() == data:
+        return "already"
+    dest.write_bytes(data)
+    return "copied"
+
+
 def patch_workspace(workspace: Path) -> list[str]:
     results = []
     scripts = workspace / "scripts"
@@ -314,6 +445,8 @@ def patch_workspace(workspace: Path) -> list[str]:
     if client.is_file():
         results.append(f"{client}: {patch_client(client)}")
         results.append(f"{client}: key-fallback {patch_key_fallback(workspace)}")
+        results.append(f"{client}: voice-fallback {patch_client_voice_fallback(client)}")
+    results.append(f"{scripts}: giongai-client {install_giongai_fallback_client(workspace)}")
     if policy.is_file():
         results.append(f"{policy}: {patch_policy(policy)}")
     if agents.is_file():
