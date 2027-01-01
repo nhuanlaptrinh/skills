@@ -30,6 +30,13 @@ Không cần gửi lại key nếu key của kênh đó đã có trong file riê
 
 ## Tạo audio khi khách yêu cầu
 
+Giọng giongai mặc định tích hợp khi dùng các giá trị mặc định của skill:
+
+- Giọng nam (`--gender male`): `q4pr8jxuSwaoNFLRwZqm`
+- Giọng nữ (`--gender female`): `a5T2ut45uqUwQa1LFwmm`
+
+Voice ID đã lưu trong cấu hình riêng của từng kênh được ưu tiên; có thể cập nhật bằng `configure_voice.py`.
+
 ```bash
 python3 scripts/giongai_tts_client.py --channel telegram --text "<lời thoại đã duyệt>" --gender male|female --output /tmp/muse-voice.mp3
 ```

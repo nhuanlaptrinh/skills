@@ -4,7 +4,7 @@ import argparse, json, os, time, urllib.request, urllib.error
 from pathlib import Path
 
 BASE = 'https://api.giongai.cloud'
-VOICES = {'male': '3VnrjnYrskPMDsapTr8X', 'female': 'pGapy9MNHCukzJtjavF0'}
+VOICES = {'male': 'q4pr8jxuSwaoNFLRwZqm', 'female': 'a5T2ut45uqUwQa1LFwmm'}
 ROOT = Path(__file__).resolve().parents[1]
 
 def load_env(channel):

@@ -5,8 +5,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULTS = {
-    'GIONGAI_MALE_VOICE_ID': '3VnrjnYrskPMDsapTr8X',
-    'GIONGAI_FEMALE_VOICE_ID': 'pGapy9MNHCukzJtjavF0',
+    'GIONGAI_MALE_VOICE_ID': 'q4pr8jxuSwaoNFLRwZqm',
+    'GIONGAI_FEMALE_VOICE_ID': 'a5T2ut45uqUwQa1LFwmm',
 }
 KEY_RE = re.compile(r'^sk_[A-Za-z0-9._-]{12,}$')
 VOICE_RE = re.compile(r'^[A-Za-z0-9_-]{6,128}$')
