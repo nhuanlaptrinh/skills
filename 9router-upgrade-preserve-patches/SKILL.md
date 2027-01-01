@@ -5,7 +5,7 @@ description: Kiểm kê, giữ lại và áp lại các tùy biến riêng của
 
 # Giữ các tùy biến 9router & Reliable Chat Proxy khi nâng cấp
 
-Skill này ghi lại **các thay đổi tùy biến đang chạy thật trên VPS1** cho 9router và Reliable Chat Proxy, để lần nâng cấp phiên bản sau không làm mất. Đối chiếu lần đầu ngày **2026-12-28** (9router `0.6.3`).
+Skill này ghi lại **các thay đổi tùy biến đang chạy thật trên VPS1** cho 9router và Reliable Chat Proxy, để lần nâng cấp phiên bản sau không làm mất. Đối chiếu lần đầu ngày **2026-12-28** (9router `0.6.3`); cập nhật nâng cấp **2027-01-02** (9router `0.6.13`).
 
 Luồng request: client (OpenClaw member, Codex, đối tác) -> nginx `codex.anhlaptrinh.vn` / `api-codex.anhlaptrinh.vn` / `9router.anhlaptrinh.vn` (`/v1`, `/v1/`) -> Reliable Chat Proxy `127.0.0.1:20129` -> 9router `127.0.0.1:20128`.
 
@@ -26,8 +26,9 @@ Luồng request: client (OpenClaw member, Codex, đối tác) -> nginx `codex.an
 
 | # | Tùy biến | Nằm ở đâu | Nâng cấp có làm mất? | Kiểm tra còn hay không |
 |---|---|---|---|---|
-| 1 | Hook tính phí Codex `gpt-image-2` (`/*gpt-image-cost-0.053*/`, `a.cost = 0.053`) | `/usr/lib/node_modules/9router/app/.next-cli-build/server/chunks/9100.js` | **MẤT** khi `npm i -g 9router` (gói bị cài lại) | `grep -c "gpt-image-cost-0.053" /usr/lib/node_modules/9router/app/.next-cli-build/server/chunks/9100.js` (phải = 1); xem mục "Upgrade to 0.6.3 & Preserved Custom Patches" trong skill `9router` |
-| 2 | Chỉnh giá GPT-6.2 / long-context (2026-11-18) | bundle trong `/usr/lib/node_modules/9router` | Có thể bị thay; kiểm tra lại theo bản mới, không áp lại bundle cũ | mục "GPT-6.2 pricing on this VPS" trong skill `9router` |
+| 1 | Hook tính phí Codex `gpt-image-2` (`/*gpt-image-cost-0.053*/`, `a.cost = 0.053`) | `/usr/lib/node_modules/9router/app/.next-cli-build/server/chunks/3192.js` (0.6.13; trước là `9100.js` ở 0.6.3) + auto-apply qua `ExecStartPre` `/root/.9router-patches/gpt-image-cost/exec-start-pre.sh` | **MẤT** khi `npm i -g 9router`, tự áp lại khi restart nếu anchor còn khớp | `/root/.9router-patches/gpt-image-cost/apply.sh status` (phải báo `already-patched`) |
+| 1b | Remap `reasoning_effort` -> `reasoning.effort` cho `oair` (`/*oair-reasoning-effort*/`) | `/usr/lib/node_modules/9router/app/.next-cli-build/server/chunks/5330.js` và `6492.js` (0.6.13) + auto-apply qua `ExecStartPre` `/root/.9router-patches/oair-reasoning-effort/exec-start-pre.sh` | **MẤT** khi `npm i -g 9router`, tự áp lại khi restart nếu anchor còn khớp | `/root/.9router-patches/oair-reasoning-effort/apply.sh status` (phải báo `already-patched`) |
+| 2 | Chỉnh giá GPT-6.2 / long-context 272k | Đã có sẵn native trong 9router `0.6.13` (`539.js`, `6763.js`, `8920.js`) | Không cần vá thủ công từ `0.6.13`; kiểm tra lại nếu nâng bản lớn | mục "GPT-6.2 pricing on this VPS" trong skill `9router` |
 | 3 | Reliable Chat Proxy và toàn bộ module của nó | `/root/Automation/9router/reliable_chat_proxy/` (ngoài gói npm) | **Thường còn** khi nâng 9router; **MẤT** nếu chép đè/khôi phục thư mục proxy từ bản cũ hoặc backup cũ | danh sách module ở mục "Đường dẫn"; `grep -c image-edits-translate server.mjs` |
 | 4 | Chuyển `POST /v1/images/edits` -> `POST /v1/images/generations` (2026-12-28) | `image-edits-translate.mjs` + khối gọi trong `server.mjs` | Như #3 | xem mục riêng bên dưới |
 | 5 | Hàng đợi ảnh FIFO, pacing, retry/fallback ảnh (`IMAGE_*`) | `server.mjs` + unit | Như #3 | `systemctl --user cat openclaw-9router-reliable-proxy \| grep IMAGE_` |
@@ -57,7 +58,8 @@ Luồng request: client (OpenClaw member, Codex, đối tác) -> nginx `codex.an
 
 ```bash
 grep '"version"' /usr/lib/node_modules/9router/package.json
-grep -c "gpt-image-cost-0.053" /usr/lib/node_modules/9router/app/.next-cli-build/server/chunks/9100.js
+/root/.9router-patches/gpt-image-cost/apply.sh status
+/root/.9router-patches/oair-reasoning-effort/apply.sh status
 P=/root/Automation/9router/reliable_chat_proxy
 ls $P/*.mjs | grep -v test
 grep -n "image-edits-translate" $P/server.mjs
@@ -124,3 +126,10 @@ sleep 1 && curl -fsS http://127.0.0.1:20129/health
 ```
 
 Sau rollback, `image-edits-translate.mjs` không còn được import (có thể để lại). Nếu sau lần triển khai này proxy đã có thay đổi khác, dùng reverse patch riêng thay vì chép đè cả `server.mjs` cũ.
+
+## Ghi chú nâng cấp 0.6.3 -> 0.6.13 (2027-01-02)
+- `gpt-image-cost` (`/root/.9router-patches/gpt-image-cost/apply.py`): từ `0.6.13`, `saveUsage` chuyển từ `9100.js` sang `3192.js` và hàm tính phí được inline thành async IIFE (`return console.error("Error calculating cost:",a),0}}(a.provider,a.model,a.tokens);let e=a.tokens||{},g=e.prompt_tokens||e.input_tokens||0`). `apply.py` đã được cập nhật hỗ trợ cả anchor `0.6.13+` lẫn `0.6.3`.
+- `oair-reasoning-effort` (`/root/.9router-patches/oair-reasoning-effort/apply.py`): từ `0.6.13`, `transformRequest` có thêm xử lý `forceNonEmptyContentModels`, bọc kết quả qua `(0,o._3)(...)` và nằm ở 2 chunk (`5330.js`, `6492.js`). `apply.py` đã được cập nhật để vá đủ cả 2 chunk.
+- Giá GPT-6.2 Astra/Sol kèm `long_context` (threshold `272e3`) đã có sẵn native trong `0.6.13`, không cần vá bundle thủ công.
+- `/v1/images/edits`: bản `0.6.13` vẫn chỉ có `/v1/images/generations`, nên lớp chuyển đổi `image-edits-translate.mjs` trong Reliable Chat Proxy vẫn cần giữ nguyên.
+- Backup nâng cấp: `/root/_Backups/9router_upgrade_0.6.13_20270101T203024Z/`.
