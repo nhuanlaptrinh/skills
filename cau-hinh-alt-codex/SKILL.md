@@ -67,7 +67,7 @@ For macOS/Linux provisioning, credentials, launch integration, and validation, f
 Preserve unrelated keys in `CODEX_HOME/config.toml` and use a shape like this:
 
 ```toml
-model_provider = "router"
+model_provider = "ALT"
 model = "gpt-6.2-sol"
 model_reasoning_effort = "low"  # Light mặc định
 model_context_window = 272000
@@ -77,8 +77,8 @@ project_doc_max_bytes = 65536
 forced_login_method = "api"
 cli_auth_credentials_store = "file"
 
-[model_providers.router]
-name = "router"
+[model_providers.ALT]
+name = "ALT"
 base_url = "https://codex.anhlaptrinh.vn/v1"
 wire_api = "responses"
 ```

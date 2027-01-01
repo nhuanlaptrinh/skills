@@ -17,7 +17,7 @@ param(
     [string]$BaseUrl,
 
     [ValidatePattern('^[A-Za-z0-9_-]+$')]
-    [string]$ProviderName = 'router',
+    [string]$ProviderName = 'ALT',
 
     [ValidatePattern('^[A-Za-z_][A-Za-z0-9_]*$')]
     [string]$EnvKey,

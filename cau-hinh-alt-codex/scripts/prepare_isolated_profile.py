@@ -14,7 +14,7 @@ def main():
     parser.add_argument("--profile-id", required=True)
     parser.add_argument("--model", help="Model ID; new Token Codex profiles default to gpt-6.2-sol")
     parser.add_argument("--base-url", required=True)
-    parser.add_argument("--provider", default="router")
+    parser.add_argument("--provider", default="ALT")
     parser.add_argument("--env-key", help="Name of an existing environment variable, not its value")
     parser.add_argument("--profile-root", default=os.environ.get("ALT_CODEX_PROFILE_ROOT"))
     args = parser.parse_args()
