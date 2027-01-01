@@ -92,7 +92,7 @@ def emit_fallback(reason: str) -> int:
 
 def request(method, path, key, payload=None):
     data = json.dumps(payload).encode() if payload is not None else None
-    req = urllib.request.Request(BASE + path, data=data, method=method, headers={"xi-api-key": key, "Content-Type": "application/json"})
+    req = urllib.request.Request(BASE + path, data=data, method=method, headers={"xi-api-key": key, "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", "Accept": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.loads(r.read().decode())
@@ -129,7 +129,11 @@ def main() -> int:
                 url = (item.get("result") or {}).get("audio_url")
                 if not url or not str(url).startswith("https://"):
                     return emit_fallback("giongai_unavailable")
-                urllib.request.urlretrieve(url, a.output)
+                audio_req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", "Accept": "*/*"})
+                with urllib.request.urlopen(audio_req, timeout=120) as audio_response:
+                    audio_data = audio_response.read()
+                with open(a.output, "wb") as audio_file:
+                    audio_file.write(audio_data)
                 print(json.dumps({"ok": True, "task_id": task_id, "audio": os.path.abspath(a.output)}))
                 return 0
             if status == "failed":

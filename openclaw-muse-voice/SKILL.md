@@ -41,4 +41,13 @@ Voice ID đã lưu trong cấu hình riêng của từng kênh được ưu tiê
 python3 scripts/giongai_tts_client.py --channel telegram --text "<lời thoại đã duyệt>" --gender male|female --output /tmp/muse-voice.mp3
 ```
 
-Client đọc đúng `.env.<channel>` cục bộ, gọi API bất đồng bộ giongai.cloud, chờ hoàn tất và chỉ tải audio URL HTTPS. Truyền MP3 vào Muse qua `reference_audios` theo pipeline video hiện hữu. Không gửi credential giữa Telegram và Zalo.
+Client đọc đúng `.env.<channel>` cục bộ, gọi API bất đồng bộ giongai.cloud, chờ hoàn tất và chỉ tải audio URL HTTPS. Muse chỉ dùng reference_audios làm âm thanh tham chiếu và có thể tạo lại giọng. Tạo video bằng "muse_video_client.py create --audio <MP3>" rồi tải bằng "muse_video_client.py download"; client tự ghép đúng MP3 vào video cuối. Không gửi trực tiếp URL video gốc của Muse. Không gửi credential giữa Telegram và Zalo.
+
+## Ghép audio vào video có sẵn
+
+~~~bash
+python3 scripts/exact_audio.py --video /path/video.mp4 --audio /path/muse-voice.mp3 --output /path/video-giongai.mp4
+python3 scripts/exact_audio.py --install-client /path/workspace/scripts/muse_video_client.py
+~~~
+
+Ghép audio thay thế hoàn toàn âm thanh do Muse tạo, nhưng không bảo đảm khẩu hình khớp chính xác với lời đọc.

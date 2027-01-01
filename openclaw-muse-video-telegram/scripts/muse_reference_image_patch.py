@@ -436,6 +436,20 @@ def install_giongai_fallback_client(workspace: Path) -> str:
     return "copied"
 
 
+def patch_client_exact_audio(client: Path) -> str:
+    """Install automatic replacement with the supplied giongai audio."""
+    import importlib.util
+    helper = Path(__file__).resolve().parent / "exact_audio.py"
+    if not helper.is_file():
+        helper = Path(__file__).resolve().parents[2] / "openclaw-muse-voice" / "scripts" / "exact_audio.py"
+    if not helper.is_file():
+        raise RuntimeError("Missing exact_audio.py; cannot install giongai audio replacement.")
+    spec = importlib.util.spec_from_file_location("_muse_exact_audio_patch", helper)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.patch_client_file(client)
+
+
 def patch_workspace(workspace: Path) -> list[str]:
     results = []
     scripts = workspace / "scripts"
@@ -446,6 +460,7 @@ def patch_workspace(workspace: Path) -> list[str]:
         results.append(f"{client}: {patch_client(client)}")
         results.append(f"{client}: key-fallback {patch_key_fallback(workspace)}")
         results.append(f"{client}: voice-fallback {patch_client_voice_fallback(client)}")
+        results.append(f"{client}: exact-audio {patch_client_exact_audio(client)}")
     results.append(f"{scripts}: giongai-client {install_giongai_fallback_client(workspace)}")
     if policy.is_file():
         results.append(f"{policy}: {patch_policy(policy)}")

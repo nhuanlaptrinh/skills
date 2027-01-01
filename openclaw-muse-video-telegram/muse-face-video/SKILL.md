@@ -88,3 +88,15 @@ python3 scripts/giongai_tts_client.py --text "..." --gender female --output /tmp
 - Khi người dùng đã yêu cầu rõ ràng dùng giongai, hỏi chọn giọng nếu chưa rõ: "Anh muốn video dùng giọng nam hay giọng nữ của giongai?"
 - Nếu người dùng yêu cầu bỏ qua giongai hoặc nói không cần giongai, tiếp tục tạo video bằng Muse ngay.
 - Không ghi API key vào skill, log, prompt hoặc tin nhắn.
+
+## Video dùng đúng audio giongai
+
+Muse chỉ coi reference_audios là âm thanh tham chiếu và có thể tạo lại giọng nói. Vì vậy, khi người dùng yêu cầu rõ ràng dùng giongai, truyền MP3 cục bộ vào "muse_video_client.py create --audio <MP3>"; client lưu audio theo mã task. Khi tải bằng "muse_video_client.py download", client tự thay toàn bộ soundtrack bằng đúng audio đã lưu. Nếu không chỉ định --duration, client lấy thời lượng theo audio (từ 4 đến 30 giây). Không truyền audio thì vẫn dùng giọng mặc định của Muse; thiếu audio thì vẫn tự chuyển về giọng Muse.
+
+Có thể ghép audio vào video đã có mà không tạo lại task:
+
+~~~bash
+python3 scripts/muse_video_client.py mux-audio --video /path/video.mp4 --audio /path/muse-voice.mp3 --dest /path/video-giongai.mp4
+~~~
+
+Video giữ nguyên chất lượng khi đủ dài; nếu dài hơn audio thì được cắt, nếu ngắn hơn thì giữ lại khung hình cuối để không mất lời thoại. MP3 được sao chép nguyên dữ liệu âm thanh. Chỉ gửi file video sau khi client đã ghép audio, không gửi trực tiếp URL video gốc của Muse. Việc ghép audio không tạo đồng bộ khẩu hình chính xác.
